@@ -454,7 +454,9 @@ describe('cloneCommand — several arguments (#136)', () => {
     expect(run.exit).toBeUndefined();
     expect(cloneMock.mock.calls.map((c) => c[0].repo)).toEqual(['a']);
     expect(run.out).toMatch(/1 cloned, 1 skipped, 0 failed/);
-    expect(run.out).toMatch(/Skipped:\s+github\.com\/owner\/b/);
+    expect(run.out.replace(/\s+/g, ' ')).toContain(
+      'Skipped: github.com/owner/b'
+    );
     expect(run.out).not.toContain('ghp_WRAPPED');
     expect(run.out).not.toContain('SECRETHALF');
   });
