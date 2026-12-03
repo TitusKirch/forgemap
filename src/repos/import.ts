@@ -8,7 +8,8 @@ import type {
 import { getForgeAdapter } from '../forges/registry.ts';
 import type { RemoteCheckInput, RemoteCheckResult } from '../forges/types.ts';
 import { mapLimit } from '../utils/concurrency.ts';
-import { parseSlug } from '../slug/parse.ts';
+import { parseSlug, type ParsedSlug } from '../slug/parse.ts';
+import { forgeServesHost } from '../slug/resolve.ts';
 import { getOriginUrl, getRemotes, isGitRepo, type GitRemote } from './git.ts';
 import { GIT_MARKER, MAX_SCAN_DEPTH } from './layout.ts';
 
@@ -205,11 +206,10 @@ export function deriveConfig(
 }
 
 /** Parsed origin identity carried between the local and remote phases. */
-interface ParsedOrigin {
-  host?: string;
-  owner: string;
-  repo: string;
-}
+type ParsedOrigin = Pick<
+  ParsedSlug,
+  'host' | 'sshHost' | 'webScheme' | 'owner' | 'repo'
+>;
 
 /** Local phase: git reads + offline folder-vs-origin reconciliation. No network. */
 async function analyzeLocal(
@@ -421,9 +421,14 @@ export async function analyzeImport(
   const derived = deriveConfig(reports, options.path);
 
   // host-unmatched is offline but needs the derived forge to compare against.
+  // It flags exactly the origins `clone` would not match to that forge.
   for (const { report, parsed } of locals) {
     const forge = derived.forges[report.repo.serverDir];
-    if (parsed?.host && forge?.host && parsed.host !== forge.host) {
+    if (
+      parsed?.host &&
+      forge?.host &&
+      !forgeServesHost(forge.host, parsed.host, parsed)
+    ) {
       report.findings.push({
         kind: 'host-unmatched',
         severity: 'warn',

@@ -20,28 +20,35 @@ export interface ResolveOptions {
 }
 
 /**
- * The forge whose `host` is `host`. A forge's `host` may carry its web
- * port; an SSH host never names that port, so with `sshHost` only the
- * hostnames are compared — `git@host:…` and `ssh://git@host:2222/…` both find
- * a forge whose `host` is `host` or `host:8443`. A web URL's host has its
- * scheme's default port dropped already, so the forge's `host` drops the same
- * one: `host:443` and `host` are one HTTPS endpoint, `host:8443` another.
+ * Whether a forge whose `host` is `forgeHost` serves `host`. A forge's `host`
+ * may carry its web port; an SSH host never names that port, so with
+ * `sshHost` only the hostnames are compared — `git@host:…` and
+ * `ssh://git@host:2222/…` both match a forge whose `host` is `host` or
+ * `host:8443`. A web URL's host has its scheme's default port dropped
+ * already, so the forge's `host` drops the same one: `host:443` and `host`
+ * are one HTTPS endpoint, `host:8443` another.
  */
-function findForgeByHost(
-  forges: ForgeMapConfig['forges'],
+export function forgeServesHost(
+  forgeHost: string,
   host: string,
   { sshHost, webScheme }: Pick<ParsedSlug, 'sshHost' | 'webScheme'>
-): { name: string; forge: ForgeConfig } | undefined {
+): boolean {
   const endpoint = (value: string): string => {
     if (sshHost) return hostnameOf(value);
     if (webScheme) return withoutDefaultPort(value, webScheme);
     return value;
   };
-  const wanted = endpoint(host).toLowerCase();
+  return endpoint(forgeHost).toLowerCase() === endpoint(host).toLowerCase();
+}
+
+/** The forge that serves `host`, by {@link forgeServesHost}. */
+function findForgeByHost(
+  forges: ForgeMapConfig['forges'],
+  host: string,
+  origin: Pick<ParsedSlug, 'sshHost' | 'webScheme'>
+): { name: string; forge: ForgeConfig } | undefined {
   for (const [name, forge] of Object.entries(forges)) {
-    if (endpoint(forge.host).toLowerCase() === wanted) {
-      return { name, forge };
-    }
+    if (forgeServesHost(forge.host, host, origin)) return { name, forge };
   }
   return undefined;
 }

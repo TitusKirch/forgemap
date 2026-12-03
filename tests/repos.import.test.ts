@@ -431,4 +431,85 @@ describe('analyzeImport', () => {
     const gl = result.reports.find((r) => r.repo.repo === 'gl1');
     expect(gl!.findings.some((f) => f.kind === 'host-unmatched')).toBe(true);
   });
+
+  /** Lay out `origins` under one server dir; true per repo that is flagged. */
+  async function hostUnmatched(
+    origins: Record<string, string>
+  ): Promise<{ host: string; flagged: Record<string, boolean> }> {
+    for (const [name, origin] of Object.entries(origins)) {
+      repos[await makeRepo('srv', 'group', name)] = { isRepo: true, origin };
+    }
+    const result = await analyzeImport({
+      path: dir,
+      type: 'forgemap',
+      remoteCheck: false
+    });
+    return {
+      host: result.derived.forges.srv!.host,
+      flagged: Object.fromEntries(
+        result.reports.map((r) => [
+          r.repo.repo,
+          r.findings.some((f) => f.kind === 'host-unmatched')
+        ])
+      )
+    };
+  }
+
+  it('matches an SSH origin to a forge on a web port by hostname only', async () => {
+    const { host, flagged } = await hostUnmatched({
+      a: 'https://git.example.test:8443/group/a.git',
+      b: 'https://git.example.test:8443/group/b.git',
+      c: 'git@git.example.test:group/c.git'
+    });
+    expect(host).toBe('git.example.test:8443');
+    expect(flagged).toEqual({ a: false, b: false, c: false });
+  });
+
+  it('matches an ssh:// origin with its own port by hostname only', async () => {
+    const { flagged } = await hostUnmatched({
+      a: 'https://git.example.test:8443/group/a.git',
+      b: 'https://git.example.test:8443/group/b.git',
+      c: 'ssh://git@git.example.test:2222/group/c.git'
+    });
+    expect(flagged.c).toBe(false);
+  });
+
+  it("normalizes the scheme's default port on both sides", async () => {
+    // `http://…:443` keeps its port (443 is not HTTP's default), so the forge
+    // host carries it; an HTTPS origin on that endpoint is still the same forge.
+    const { host, flagged } = await hostUnmatched({
+      a: 'http://git.example.test:443/group/a.git',
+      b: 'http://git.example.test:443/group/b.git',
+      c: 'https://git.example.test/group/c.git'
+    });
+    expect(host).toBe('git.example.test:443');
+    expect(flagged).toEqual({ a: false, b: false, c: false });
+  });
+
+  it('keeps a non-default web port distinct', async () => {
+    const { flagged } = await hostUnmatched({
+      a: 'https://git.example.test:8443/group/a.git',
+      b: 'https://git.example.test:8443/group/b.git',
+      c: 'https://git.example.test/group/c.git'
+    });
+    expect(flagged).toEqual({ a: false, b: false, c: true });
+  });
+
+  it('compares hosts case-insensitively', async () => {
+    const { flagged } = await hostUnmatched({
+      a: 'https://git.example.test/group/a.git',
+      b: 'https://git.example.test/group/b.git',
+      c: 'git@Git.Example.Test:group/c.git'
+    });
+    expect(flagged.c).toBe(false);
+  });
+
+  it('still flags an SSH origin on a different hostname', async () => {
+    const { flagged } = await hostUnmatched({
+      a: 'https://git.example.test:8443/group/a.git',
+      b: 'https://git.example.test:8443/group/b.git',
+      c: 'git@other.example.test:group/c.git'
+    });
+    expect(flagged).toEqual({ a: false, b: false, c: true });
+  });
 });
