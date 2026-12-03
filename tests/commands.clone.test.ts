@@ -318,8 +318,9 @@ describe('cloneCommand — several arguments (#136)', () => {
     const errors = printed(spies.error);
     expect(errors).toContain('owner/b');
     expect(errors).toContain('network down');
-    expect(errors).toContain('not a slug');
-    expect(errors).toContain('https://unknown.example.com/x/y');
+    // A malformed entry is named by its position: its text is never echoed.
+    expect(errors).toContain('argument 3');
+    expect(errors).toContain('unknown.example.com/x/y');
   });
 
   it('prints a summary listing cloned, skipped and failed entries', async () => {
@@ -420,6 +421,103 @@ describe('cloneCommand — several arguments (#136)', () => {
     expect(out).toContain('unknown.example.com/x/y');
     expect(out).toContain('network down');
     expect(out).not.toContain(SECRET);
+  });
+
+  /** Run `cli` with consola at full verbosity, capturing stdout and stderr. */
+  async function cliBothStreams(args: string[]): Promise<{
+    exit: number | undefined;
+    out: string;
+  }> {
+    const level = consola.level;
+    consola.level = 5;
+    const stderr: string[] = [];
+    const writeErr = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      stderr.push(typeof chunk === 'string' ? chunk : chunk.toString());
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      const run = await cli(args);
+      return { exit: run.exit, out: `${run.out}\n${stderr.join('')}` };
+    } finally {
+      process.stderr.write = writeErr;
+      consola.level = level;
+    }
+  }
+
+  it('keeps a credential wrapped across a line break out of the output for an existing destination', async () => {
+    await mkdir(join(dir, 'comGithub', 'owner', 'b'), { recursive: true });
+    const run = await cliBothStreams([
+      'owner/a',
+      'https://user:ghp_WRAPPED\r\nSECRETHALF@github.com/owner/b'
+    ]);
+    expect(run.exit).toBeUndefined();
+    expect(cloneMock.mock.calls.map((c) => c[0].repo)).toEqual(['a']);
+    expect(run.out).toMatch(/1 cloned, 1 skipped, 0 failed/);
+    expect(run.out).toMatch(/Skipped:\s+github\.com\/owner\/b/);
+    expect(run.out).not.toContain('ghp_WRAPPED');
+    expect(run.out).not.toContain('SECRETHALF');
+  });
+
+  it('names a GitLab browser URL with an @ after /-/ by its host and repository', async () => {
+    const run = await cliBothStreams([
+      'owner/a',
+      'https://user:ghp_DUMMYTOKEN@gitlab.acme.com/team/b/-/blob/main/a@b.txt'
+    ]);
+    expect(run.exit).toBeUndefined();
+    expect(cloneMock.mock.calls.map((c) => c[0].dest)).toEqual([
+      join(dir, 'comGithub', 'owner', 'a'),
+      join(dir, 'comGitlabAcme', 'team', 'b')
+    ]);
+    expect(run.out).toMatch(
+      /Cloned:\s+owner\/a gitlab\.acme\.com\/team\/b(\s|$)/m
+    );
+    expect(run.out).not.toContain('ghp_DUMMYTOKEN');
+  });
+
+  it('scrubs the userinfo token from a nested message, leaving short user names alone', async () => {
+    cloneMock.mockImplementation(async ({ repo }: { repo: string }) => {
+      if (repo === 'c')
+        throw new Error('auth failed for ghp_WRAPPEDSECRETHALF');
+      if (repo === 'd') throw new Error('bad credential ghp_USERNAME%zzTOKEN');
+      if (repo === 'e') throw new Error('refused by github.com');
+    });
+    const run = await cliBothStreams([
+      'https://user:ghp_WRAPPED\nSECRETHALF@github.com/owner/c',
+      'https://ghp_USERNAME%zzTOKEN@github.com/owner/d',
+      'https://git@github.com/owner/e'
+    ]);
+    expect(run.exit).toBe(1);
+    expect(run.out).toMatch(/0 cloned, 0 skipped, 3 failed/);
+    expect(run.out).toContain('github.com/owner/c: auth failed for ***');
+    expect(run.out).toContain('github.com/owner/d: bad credential ***');
+    expect(run.out).toContain('github.com/owner/e: refused by github.com');
+    expect(run.out).not.toContain('SECRETHALF');
+    expect(run.out).not.toContain('USERNAME');
+  });
+
+  it('names an ssh:// entry by its hostname and repository, without its userinfo', async () => {
+    const run = await cliBothStreams([
+      'owner/a',
+      'ssh://user:ghp_DUMMYTOKEN@gitlab.acme.com:2222/team/b.git'
+    ]);
+    expect(run.exit).toBeUndefined();
+    expect(run.out).toMatch(
+      /Cloned:\s+owner\/a gitlab\.acme\.com\/team\/b(\s|$)/m
+    );
+    expect(run.out).not.toContain('ghp_DUMMYTOKEN');
+  });
+
+  it('names a malformed credential-bearing entry by its argument position', async () => {
+    const run = await cliBothStreams([
+      'owner/a',
+      'user:ghp_DUMMYTOKEN@github.com/owner/b',
+      'https://user:ghp_DUMMYTOKEN'
+    ]);
+    expect(run.exit).toBe(1);
+    expect(run.out).toMatch(/1 cloned, 0 skipped, 2 failed/);
+    expect(run.out).toMatch(/Failed:\s+argument 2 argument 3/);
+    expect(run.out).not.toContain('ghp_DUMMYTOKEN');
   });
 
   it('refuses --ssh with --https before cloning anything', async () => {

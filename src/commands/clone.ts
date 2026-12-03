@@ -8,8 +8,8 @@ import type { GitProtocol } from '../config/schema.ts';
 import { resolveCloneProtocol } from '../forges/protocol.ts';
 import { getForgeAdapter } from '../forges/registry.ts';
 import { appendCachedRepo } from '../repos/cache.ts';
-import { parseSlug } from '../slug/parse.ts';
-import { redactSlugInput } from '../slug/redact.ts';
+import { type ParsedSlug, parseSlug } from '../slug/parse.ts';
+import { displaySlug, displaySlugInput } from '../slug/redact.ts';
 import { resolveSlug } from '../slug/resolve.ts';
 
 type CloneOutcome = 'cloned' | 'skipped';
@@ -27,11 +27,10 @@ interface CloneContext {
  * call.
  */
 async function cloneOne(
-  input: string,
+  parsed: ParsedSlug,
   ctx: CloneContext
 ): Promise<CloneOutcome> {
   const { loaded, configDir } = ctx;
-  const parsed = parseSlug(input);
   const resolved = resolveSlug(parsed, {
     config: loaded.config,
     configDir
@@ -81,6 +80,40 @@ async function cloneOne(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * A nested error message with every trace of the raw argument taken out: the
+ * argument itself becomes its label, and the token of a URL's userinfo — the
+ * password, or the user name standing alone, as in `https://<token>@host` —
+ * becomes `***`. A userinfo part too short to be a token (`git`, `oauth2`) is
+ * left alone, so a word like `github` is not mangled along with it.
+ */
+function scrubMessage(message: string, input: string, label: string): string {
+  const trimmed = input.trim();
+  let scrubbed = message.replaceAll(trimmed, label);
+  let token = '';
+  try {
+    const url = new URL(trimmed);
+    token = url.password || url.username;
+  } catch {
+    // Not a URL: there is no userinfo to look for.
+  }
+  if (token.length >= 8) {
+    for (const form of new Set([token, decodeOrKeep(token)])) {
+      scrubbed = scrubbed.replaceAll(form, '***');
+    }
+  }
+  return scrubbed;
+}
+
+function decodeOrKeep(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    // A stray `%` the URL parser left as it was.
+    return text;
+  }
 }
 
 export const cloneCommand = defineCommand({
@@ -136,25 +169,28 @@ export const cloneCommand = defineCommand({
 
     // A single clone keeps its original contract: a failure propagates.
     if (inputs.length === 1) {
-      await cloneOne(inputs[0]!, ctx);
+      await cloneOne(parseSlug(inputs[0]!), ctx);
       return;
     }
 
     // Several clones: sequential, in argument order, and a failure stops
-    // only its own entry (TitusKirch/forgemap#136). Entries are reported by
-    // their redacted form: a pasted URL may carry an access token, and the
-    // summary lands in terminal and CI logs.
+    // only its own entry (TitusKirch/forgemap#136). A pasted URL may carry
+    // an access token and the summary lands in terminal and CI logs, so an
+    // entry is named by its parsed host and repository, never by its text; one
+    // that does not parse falls back to a safe form of the text or, failing
+    // that, to its position on the command line.
     const cloned: string[] = [];
     const skipped: string[] = [];
     const failed: string[] = [];
-    for (const input of inputs) {
-      const label = redactSlugInput(input);
+    for (const [index, input] of inputs.entries()) {
+      let label = displaySlugInput(input) ?? `argument ${index + 1}`;
       try {
-        const outcome = await cloneOne(input, ctx);
+        const parsed = parseSlug(input);
+        label = displaySlug(parsed);
+        const outcome = await cloneOne(parsed, ctx);
         (outcome === 'cloned' ? cloned : skipped).push(label);
       } catch (error) {
-        // A nested message may still echo the raw argument; print none of it.
-        const message = errorMessage(error).replaceAll(input.trim(), label);
+        const message = scrubMessage(errorMessage(error), input, label);
         consola.error(`${label}: ${message}`);
         failed.push(label);
       }

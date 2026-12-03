@@ -172,7 +172,11 @@ describe('parseSlug', () => {
       'https://github.com/only-one?token=ghp_DUMMYTOKEN',
       'https://user:ghp_DUMMYTOKEN@exa mple.com/o/r',
       'ftp://user:ghp_DUMMYTOKEN@github.com/o/r',
-      'user:ghp_DUMMYTOKEN@github.com/o/r'
+      'user:ghp_DUMMYTOKEN@github.com/o/r',
+      'https://user:ghp_DUMMYTOKEN',
+      'https://user:ghp_DUMMY\nTOKEN@github.com/only-one',
+      'https://user:ghp_DUMMY\r\nTOKEN@exa mple.com/o/r',
+      'ftp://user:ghp_DUMMY\nTOKEN@github.com/o/r'
     ];
     for (const input of inputs) {
       let message = '';
@@ -182,7 +186,22 @@ describe('parseSlug', () => {
         message = (error as Error).message;
       }
       expect(message, input).not.toBe('');
-      expect(message, input).not.toContain('ghp_DUMMYTOKEN');
+      expect(message, input).not.toContain('ghp_DUMMY');
+      expect(message, input).not.toContain('TOKEN');
     }
+  });
+
+  it('names a credential-free URL in its error by host and path', () => {
+    expect(() =>
+      parseSlug('https://user:ghp_DUMMY\nTOKEN@github.com/only-one')
+    ).toThrow(
+      'URL must contain a namespace and repo: https://github.com/only-one'
+    );
+  });
+
+  it('parses a URL whose credential is wrapped across a line break', () => {
+    expect(
+      parseSlug('https://user:ghp_DUMMY\r\nTOKEN@github.com/owner/b')
+    ).toEqual({ host: 'github.com', owner: 'owner', repo: 'b' });
   });
 });
