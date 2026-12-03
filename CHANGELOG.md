@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.13.0](https://github.com/TitusKirch/forgemap/compare/v0.12.0...v0.13.0) (2026-12-03)
+
+
+### Features
+
+* **clone:** clone several repositories in one call ([555f067](https://github.com/TitusKirch/forgemap/commit/555f0676de5d5e7e2d983b9b35bf54b07b11a622)), closes [#136](https://github.com/TitusKirch/forgemap/issues/136)
+* **clone:** honour a configured clone protocol on every forge type ([92fd6f9](https://github.com/TitusKirch/forgemap/commit/92fd6f989be25e188680dde1299472ee3abfbd86)), closes [#135](https://github.com/TitusKirch/forgemap/issues/135)
+* **slug:** accept ssh:// URIs and match SSH URLs by hostname ([004801f](https://github.com/TitusKirch/forgemap/commit/004801fd8836b65b9d8827011e8187a11e82b932)), closes [#135](https://github.com/TitusKirch/forgemap/issues/135)
+
+
+### Bug Fixes
+
+* **clone:** keep the parser message intact for a blank argument ([0694e14](https://github.com/TitusKirch/forgemap/commit/0694e149c2f14ba8a3e6a5362c4cbfd758a1652e)), closes [#136](https://github.com/TitusKirch/forgemap/issues/136)
+* **clone:** keep URL credentials out of clone output ([40219c7](https://github.com/TitusKirch/forgemap/commit/40219c755561355064e65ecff42d3d55b34f2efe)), closes [#136](https://github.com/TitusKirch/forgemap/issues/136)
+* **clone:** name batch entries by their parsed host and repository ([3b3f4ba](https://github.com/TitusKirch/forgemap/commit/3b3f4ba5c71109beb4f8817dbabdb5ad4ebd8c28)), closes [#136](https://github.com/TitusKirch/forgemap/issues/136)
+* **forges:** keep the forge port out of the SSH clone target ([922c072](https://github.com/TitusKirch/forgemap/commit/922c07234ef7f8f3b464d1c2ae99610f9569ea1e)), closes [#135](https://github.com/TitusKirch/forgemap/issues/135)
+* **import:** judge host-unmatched by the rules clone matches a forge by ([418ca2d](https://github.com/TitusKirch/forgemap/commit/418ca2db9647a6a03f7a7b3eb647714e1ec3cb18)), closes [#137](https://github.com/TitusKirch/forgemap/issues/137)
+* **slug:** compare web endpoints with their default port normalized ([0d6d06e](https://github.com/TitusKirch/forgemap/commit/0d6d06e1ea503a32dc534221a8c8d15cfb0c2838)), closes [#135](https://github.com/TitusKirch/forgemap/issues/135)
+* **slug:** reject host-less ssh:// URIs and keep their full path ([9adb7a3](https://github.com/TitusKirch/forgemap/commit/9adb7a37f0792f70e4e30a163945976e906ace59)), closes [#135](https://github.com/TitusKirch/forgemap/issues/135)
+
 ## [0.12.0](https://github.com/TitusKirch/forgemap/compare/v0.11.0...v0.12.0) (2026-11-26)
 
 
