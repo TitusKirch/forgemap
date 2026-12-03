@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/TitusKirch/forgemap/compare/v0.13.0...v0.13.1) (2026-12-03)
+
+
+### Miscellaneous Chores
+
+* release 0.13.1 ([#141](https://github.com/TitusKirch/forgemap/issues/141)) ([2a17333](https://github.com/TitusKirch/forgemap/commit/2a173335ab949c6ff77608b6bd2b1bcdbe12029e))
+
 ## [0.13.0](https://github.com/TitusKirch/forgemap/compare/v0.12.0...v0.13.0) (2026-12-03)
 
 
