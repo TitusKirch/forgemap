@@ -86,6 +86,12 @@ describe('parseSlug', () => {
     );
   });
 
+  it('never echoes ssh:// URI credentials in its error', () => {
+    expect(() => parseSlug('ssh://user:s3cret@github.com/foo')).toThrow(
+      'URL must contain a namespace and repo: ssh://github.com/foo'
+    );
+  });
+
   it('leaves the port of an https URL on the host', () => {
     expect(parseSlug('https://git.example.test:8443/group/repo')).toEqual({
       host: 'git.example.test:8443',
