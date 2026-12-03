@@ -520,6 +520,15 @@ describe('cloneCommand — several arguments (#136)', () => {
     expect(run.out).not.toContain('ghp_DUMMYTOKEN');
   });
 
+  it('reports a blank argument with the parser message intact', async () => {
+    await mkdir(join(dir, 'comGithub', 'owner', 'b'), { recursive: true });
+    const run = await cliBothStreams([' ', 'owner/b']);
+    expect(run.exit).toBe(1);
+    expect(cloneMock).not.toHaveBeenCalled();
+    expect(run.out).toMatch(/0 cloned, 1 skipped, 1 failed/);
+    expect(run.out.split('\n')).toContain('[error] argument 1: Slug is empty');
+  });
+
   it('refuses --ssh with --https before cloning anything', async () => {
     silence();
     const run = await cli(['owner/a', 'owner/b', '--ssh', '--https']);

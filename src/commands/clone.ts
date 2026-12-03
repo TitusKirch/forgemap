@@ -87,11 +87,13 @@ function errorMessage(error: unknown): string {
  * argument itself becomes its label, and the token of a URL's userinfo — the
  * password, or the user name standing alone, as in `https://<token>@host` —
  * becomes `***`. A userinfo part too short to be a token (`git`, `oauth2`) is
- * left alone, so a word like `github` is not mangled along with it.
+ * left alone, so a word like `github` is not mangled along with it. A blank
+ * argument has nothing to replace: `replaceAll('')` would splice the label
+ * between every character of the message.
  */
 function scrubMessage(message: string, input: string, label: string): string {
   const trimmed = input.trim();
-  let scrubbed = message.replaceAll(trimmed, label);
+  let scrubbed = trimmed === '' ? message : message.replaceAll(trimmed, label);
   let token = '';
   try {
     const url = new URL(trimmed);
