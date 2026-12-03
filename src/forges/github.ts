@@ -1,5 +1,6 @@
 import { mapLimit } from '../utils/concurrency.ts';
 import { execCapture, execInherit, hasCommand } from '../utils/exec.ts';
+import { buildCloneUrl } from './protocol.ts';
 import type {
   CloneOptions,
   ForgeAdapter,
@@ -59,18 +60,18 @@ function buildQuery(chunk: RemoteCheckInput[]): string {
 }
 
 export const githubAdapter: ForgeAdapter = {
-  async clone({ owner, repo, dest }: CloneOptions) {
+  async clone({ forge, owner, repo, dest, protocol }: CloneOptions) {
     if (!(await hasCommand('gh'))) {
       throw new Error(
         'GitHub CLI (`gh`) is not installed. Install it from https://cli.github.com/ and run `gh auth login`.'
       );
     }
-    const { code } = await execInherit('gh', [
-      'repo',
-      'clone',
-      `${owner}/${repo}`,
-      dest
-    ]);
+    // `gh` clones a URL in that URL's protocol and ignores its own
+    // `git_protocol` then — the only per-call way to choose one.
+    const target = protocol
+      ? buildCloneUrl(forge.host, owner, repo, protocol)
+      : `${owner}/${repo}`;
+    const { code } = await execInherit('gh', ['repo', 'clone', target, dest]);
     if (code !== 0) {
       throw new Error(`gh repo clone exited with code ${code}`);
     }

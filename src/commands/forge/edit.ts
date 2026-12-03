@@ -7,7 +7,8 @@ import {
   type MutableForge,
   editForge,
   isForgeType,
-  isGitProtocol
+  isGitProtocol,
+  supportsProtocol
 } from '../../config/forges.ts';
 import { loadForgeMapConfig } from '../../config/load.ts';
 import type { ForgeType, GitProtocol } from '../../config/schema.ts';
@@ -41,7 +42,7 @@ export const forgeEditCommand = defineCommand({
     dir: { type: 'string', description: 'New directory under root' },
     protocol: {
       type: 'string',
-      description: `New clone protocol for type=git (${GIT_PROTOCOLS.join(', ')})`
+      description: `New clone protocol for type=git, github or gitlab (${GIT_PROTOCOLS.join(', ')})`
     },
     config: {
       type: 'string',
@@ -82,8 +83,7 @@ export const forgeEditCommand = defineCommand({
         `No forge "${key}" in ${file}. Configured: ${Object.keys(forges).join(', ')}.`
       );
     }
-    const currentProtocol =
-      current.type === 'git' ? current.protocol : undefined;
+    const currentProtocol = current.protocol;
 
     const patch: ForgePatch = {};
 
@@ -125,14 +125,14 @@ export const forgeEditCommand = defineCommand({
       if (answer.trim()) patch.dir = answer.trim();
     }
 
-    // ---- protocol (only when the resulting type is git) ----
-    if (resultType === 'git') {
+    // ---- protocol (prompted for git only, as in `forge add`) ----
+    if (supportsProtocol(resultType)) {
       if (typeof args.protocol === 'string') {
         if (!isGitProtocol(args.protocol)) {
           return fail(invalidProtocol(args.protocol));
         }
         patch.protocol = args.protocol;
-      } else if (tty) {
+      } else if (tty && resultType === 'git') {
         const answer = await promptSelect('Clone protocol:', GIT_PROTOCOLS);
         if (answer !== null && isGitProtocol(answer)) patch.protocol = answer;
       }
@@ -179,9 +179,11 @@ function mergeForge(
   resultType: ForgeType
 ): MutableForge {
   // `ForgePatch.protocol` can be null (editForge reads that as "clear it"), but
-  // this command never sets it — a protocol only ever goes away by leaving git.
-  const protocol =
-    resultType === 'git' ? (patch.protocol ?? currentProtocol) : undefined;
+  // this command never sets it — a protocol only ever goes away by moving to a
+  // type without an adapter.
+  const protocol = supportsProtocol(resultType)
+    ? (patch.protocol ?? currentProtocol)
+    : undefined;
   return {
     type: resultType,
     host: patch.host ?? current.host,

@@ -1,6 +1,7 @@
 import type { ForgeConfig } from '../config/schema.ts';
 import { mapLimit } from '../utils/concurrency.ts';
 import { execCapture, execInherit, hasCommand } from '../utils/exec.ts';
+import { buildCloneUrl } from './protocol.ts';
 import type {
   CloneOptions,
   ForgeAdapter,
@@ -97,15 +98,19 @@ function buildQuery(chunk: RemoteCheckInput[]): string {
 }
 
 export const gitlabAdapter: ForgeAdapter = {
-  async clone({ forge, owner, repo, dest }: CloneOptions) {
+  async clone({ forge, owner, repo, dest, protocol }: CloneOptions) {
     if (!(await hasCommand('glab'))) {
       throw new Error(MISSING_GLAB);
     }
     // A subgroup path goes over as one argument, exactly as `gh repo clone`
-    // takes `owner/repo`.
+    // takes `owner/repo`. With a protocol, `glab` gets a full URL instead: it
+    // clones a URL as given, bypassing its own `git_protocol`.
+    const target = protocol
+      ? buildCloneUrl(forge.host, owner, repo, protocol)
+      : `${owner}/${repo}`;
     const { code } = await execInherit(
       'glab',
-      ['repo', 'clone', `${owner}/${repo}`, dest],
+      ['repo', 'clone', target, dest],
       { env: glabEnv(forge) }
     );
     if (code !== 0) {

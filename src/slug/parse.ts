@@ -1,8 +1,24 @@
+import { displaySlugInput } from './redact.ts';
+
 export interface ParsedSlug {
   /** Forge alias if explicitly specified via `<forge>:<namespace>/<repo>` */
   forgeName?: string;
   /** Host if extracted from URL/SSH form */
   host?: string;
+  /**
+   * Set when {@link host} came from an SSH spelling (`git@host:…` or
+   * `ssh://…`). The host is then a bare hostname — any port in an `ssh://`
+   * URI is an SSH port, says nothing about the forge, and is dropped — and it
+   * matches a forge by hostname only.
+   */
+  sshHost?: true;
+  /**
+   * The scheme of an `http://` or `https://` URL. {@link host} is then the
+   * URL's authority with that scheme's default port already dropped, and the
+   * resolver drops the same default port from a forge's `host` before
+   * comparing the two.
+   */
+  webScheme?: 'http' | 'https';
   /**
    * Everything before the repo segment, joined with `/`: one segment on a flat
    * forge (`kirchDev`), several on one whose namespaces nest (`group/sub`).
@@ -59,28 +75,51 @@ export function parseSlug(input: string): ParsedSlug {
   if (ssh) {
     return {
       host: ssh[1],
+      sshHost: true,
       ...splitPath([...ssh[2]!.split('/'), ssh[3]!])
     };
   }
 
-  // https://host/namespace…/repo(.git) or http://...
-  if (/^https?:\/\//.test(trimmed)) {
+  // https://host/namespace…/repo(.git), http://… or ssh://[user@]host[:port]/…
+  const scheme = /^(https?|ssh):\/\//.exec(trimmed);
+  if (scheme) {
     let url: URL;
     try {
       url = new URL(trimmed);
     } catch {
-      throw new Error(`Invalid URL: ${trimmed}`);
+      // Unparsable, so there is no safe form of it to show.
+      throw new Error('Invalid URL');
     }
+    // `ssh:///group/repo` parses with an empty hostname; without a host the
+    // resolver would fall through to the default forge and clone the wrong
+    // repository.
+    if (!url.hostname) {
+      throw new Error(`URL must contain a host: ${displaySlugInput(trimmed)}`);
+    }
+    const isSsh = scheme[1] === 'ssh';
     let segments = url.pathname.split('/').filter(Boolean);
     // GitLab hangs everything the web UI offers off a `/-/` separator
     // (`…/repo/-/merge_requests/1`). Pasting from the browser is why the URL
-    // form exists at all, so cut there rather than parsing the tail.
-    const separator = segments.indexOf('-');
-    if (separator !== -1) segments = segments.slice(0, separator);
-    if (segments.length < 2) {
-      throw new Error(`URL must contain a namespace and repo: ${trimmed}`);
+    // form exists at all, so cut there rather than parsing the tail. An SSH
+    // URI is a clone target, never a browser link: like the scp spelling, it
+    // keeps every segment.
+    if (!isSsh) {
+      const separator = segments.indexOf('-');
+      if (separator !== -1) segments = segments.slice(0, separator);
     }
-    return { host: url.host, ...splitPath(segments) };
+    if (segments.length < 2) {
+      throw new Error(
+        `URL must contain a namespace and repo: ${displaySlugInput(trimmed)}`
+      );
+    }
+    if (isSsh) {
+      return { host: url.hostname, sshHost: true, ...splitPath(segments) };
+    }
+    return {
+      host: url.host,
+      webScheme: scheme[1] as 'http' | 'https',
+      ...splitPath(segments)
+    };
   }
 
   // forge:namespace…/repo
@@ -98,5 +137,9 @@ export function parseSlug(input: string): ParsedSlug {
     return splitPath([...short[1]!.split('/'), short[2]!]);
   }
 
-  throw new Error(`Unrecognized slug format: ${input}`);
+  // Errors are printed — never echo a pasted credential back (#136).
+  const shown = displaySlugInput(trimmed);
+  throw new Error(
+    shown ? `Unrecognized slug format: ${shown}` : 'Unrecognized slug format'
+  );
 }

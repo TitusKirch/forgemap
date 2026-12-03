@@ -26,7 +26,7 @@ That's it. Every repo lands at a predictable `<root>/<forge.dir>/<namespace…>/
 ## ✨ Features
 
 - **🗂️ Predictable layout** — every clone goes to `<root>/<forge.dir>/<namespace…>/<repo>`, configured once. GitLab subgroups nest as deeply as they do upstream.
-- **🚪 Flexible slug syntax** — `owner/repo`, `forge:group/sub/repo`, full HTTPS URLs (a pasted `…/repo/-/merge_requests/1` still resolves to the repo), or SSH (`git@…:…`).
+- **🚪 Flexible slug syntax** — `owner/repo`, `forge:group/sub/repo`, full HTTPS URLs (a pasted `…/repo/-/merge_requests/1` still resolves to the repo), or SSH (`git@…:…`, `ssh://…`).
 - **🔍 List & fuzzy search** — `forgemap list` shows every local repo, `forgemap list <term>` filters by owner or repo name (powered by [Fuse.js](https://www.fusejs.io/)); `cd`, `path` and `open` take the same fuzzy terms.
 - **🤖 Forge-aware** — `type: 'github'` shells out to `gh`, `type: 'gitlab'` to `glab` (subgroups included); `type: 'git'` uses plain `git clone` with no extra dependencies.
 - **🔁 Mass sync + status** — `forgemap sync` fetches every clone in parallel, `forgemap status` shows branch / dirty / ahead / behind per repo — narrow either to given owners or forges with a repeatable `--filter`.
@@ -66,6 +66,8 @@ Already installed? `forgemap self-update` checks the registry, tells you which p
 forgemap clone kirchDev/laravel-pbac     # default forge
 forgemap clone github:TitusKirch/forgemap
 forgemap clone https://github.com/foo/bar
+forgemap clone https://github.com/foo/bar --ssh   # SSH remote, whatever form the input takes
+forgemap clone owner/a https://github.com/owner/b git@gitlab.com:group/c.git   # several at once
 
 forgemap cd kirchDev/laravel-pbac        # exact slug → direct cd
 forgemap cd laravel                      # fuzzy single match → direct cd
@@ -262,7 +264,7 @@ export default defineForgeMapConfig({
       type: 'git',             // plain `git clone` — no forge CLI needed
       host: 'git.example.com',
       dir: 'comGitExample',
-      protocol: 'ssh'          // optional, ssh is the default
+      protocol: 'ssh'          // optional — clone protocol, see below
     }
   }
 });
@@ -280,10 +282,11 @@ The config is discovered by walking **up** from your current directory (so `forg
 | :------------------- | :-------------------------------------------------------------------------------------------------------- |
 | `root`               | Base directory for all clones. Relative paths resolve against the config file's directory.                |
 | `defaultForge`       | Forge alias used when a slug is just `owner/repo` (no host or forge prefix).                              |
+| `protocol`           | Optional. `'ssh'` or `'https'` — the clone protocol for every forge without a `protocol` of its own. Unset, `git` forges clone over SSH and `github` / `gitlab` leave it to `gh` / `glab`. |
 | `forges.<name>.type` | `'github'` (shells out to `gh`), `'gitlab'` (shells out to `glab`, namespaces may nest) or `'git'` (plain `git clone`). `gitea` / `codeberg` reserved. |
-| `forges.<name>.host` | Hostname used to map full URLs and (for `git`) build the clone URL.                                       |
+| `forges.<name>.host` | Hostname, optionally with the web/HTTPS port (`git.example.test:8443`), used to map full URLs and build the clone URL. The port goes into HTTPS URLs and `GITLAB_HOST`, never into an SSH target — set a non-standard SSH port in `~/.ssh/config`. |
 | `forges.<name>.dir`  | Subdirectory under `root` where this forge's clones live.                                                 |
-| `forges.<name>.protocol` | `git`-type only. `'ssh'` (default) or `'https'`. Override per call with `--ssh` / `--https`.          |
+| `forges.<name>.protocol` | Optional. `'ssh'` or `'https'` for this forge (`git`, `github`, `gitlab`), overriding the top-level `protocol`. Whatever form the slug takes — `owner/repo`, HTTPS or SSH URL — the clone uses it. Override per call with `--ssh` / `--https`; precedence is flag → forge → top-level. |
 
 </details>
 
@@ -315,7 +318,8 @@ Example with the default config rooted at `~/projects`:
 | `work:team/api`                     | Named forge `work`, `team/api`.                        |
 | `https://github.com/foo/bar`        | Host matched against `forges[].host`.                  |
 | `https://github.com/foo/bar.git`    | Same, `.git` suffix stripped.                          |
-| `git@github.com:foo/bar.git`        | SSH form, host matched against `forges[].host`.        |
+| `git@github.com:foo/bar.git`        | SSH form, hostname matched against `forges[].host`.    |
+| `ssh://git@github.com:2222/foo/bar` | SSH URI; the SSH port is ignored and the hostname alone matches `forges[].host`. |
 
 </details>
 

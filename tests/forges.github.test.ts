@@ -49,6 +49,56 @@ describe('githubAdapter.clone', () => {
     ]);
   });
 
+  it.each([
+    ['ssh', 'git@github.com:foo/bar.git'],
+    ['https', 'https://github.com/foo/bar.git']
+  ] as const)(
+    "hands gh a %s URL so the protocol overrides gh's own setting",
+    async (protocol, url) => {
+      mockedHasCommand.mockResolvedValue(true);
+      mockedExec.mockResolvedValue({ code: 0 });
+      await githubAdapter.clone({ ...baseOpts, protocol });
+      expect(mockedExec).toHaveBeenCalledWith('gh', [
+        'repo',
+        'clone',
+        url,
+        '/tmp/foo/bar'
+      ]);
+    }
+  );
+
+  it('builds the URL from the forge host (GitHub Enterprise)', async () => {
+    mockedHasCommand.mockResolvedValue(true);
+    mockedExec.mockResolvedValue({ code: 0 });
+    await githubAdapter.clone({
+      ...baseOpts,
+      forge: { type: 'github', host: 'ghe.acme.com', dir: 'ghe' },
+      protocol: 'ssh'
+    });
+    expect(mockedExec).toHaveBeenCalledWith('gh', [
+      'repo',
+      'clone',
+      'git@ghe.acme.com:foo/bar.git',
+      '/tmp/foo/bar'
+    ]);
+  });
+
+  it('drops the GitHub Enterprise port from the SSH target', async () => {
+    mockedHasCommand.mockResolvedValue(true);
+    mockedExec.mockResolvedValue({ code: 0 });
+    await githubAdapter.clone({
+      ...baseOpts,
+      forge: { type: 'github', host: 'ghe.acme.com:8443', dir: 'ghe' },
+      protocol: 'ssh'
+    });
+    expect(mockedExec).toHaveBeenCalledWith('gh', [
+      'repo',
+      'clone',
+      'git@ghe.acme.com:foo/bar.git',
+      '/tmp/foo/bar'
+    ]);
+  });
+
   it('throws when gh exits non-zero', async () => {
     mockedHasCommand.mockResolvedValue(true);
     mockedExec.mockResolvedValue({ code: 1 });

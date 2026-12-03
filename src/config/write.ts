@@ -23,7 +23,7 @@ function renderForge(forge: ForgeConfig): string {
     `      host: '${forge.host}',`,
     `      dir: '${forge.dir}'`
   ];
-  if (forge.type === 'git' && forge.protocol) {
+  if (forge.protocol) {
     lines.splice(1, 0, `      protocol: '${forge.protocol}',`);
   }
   return `{\n${lines.join('\n')}\n    }`;
@@ -37,7 +37,7 @@ export function renderConfigModule(config: ForgeMapConfig): string {
   return `${HEADER}
 export default {
   root: '${config.root}',
-  defaultForge: '${config.defaultForge}',
+  defaultForge: '${config.defaultForge}',${config.protocol ? `\n  protocol: '${config.protocol}',` : ''}
   forges: {
 ${forgeEntries}
   }

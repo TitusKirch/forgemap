@@ -5,7 +5,11 @@ export interface CloneOptions {
   owner: string;
   repo: string;
   dest: string;
-  /** Override the URL protocol for this clone (git adapter only). */
+  /**
+   * The protocol this clone uses, already resolved from flag and config.
+   * Unset leaves it to the adapter: SSH for `git`, `gh` / `glab`'s own
+   * setting for `github` / `gitlab`.
+   */
   protocol?: GitProtocol;
 }
 

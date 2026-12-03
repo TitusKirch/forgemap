@@ -37,6 +37,91 @@ describe('resolveSlug', () => {
     expect(r.localPath).toBe('/tmp/projects/comGitlabAcme/team/api');
   });
 
+  describe('with a forge host that carries a port', () => {
+    const ported: ForgeMapConfig = {
+      root: '/tmp/projects',
+      defaultForge: 'lab',
+      forges: {
+        lab: { type: 'gitlab', host: 'git.example.test:8443', dir: 'lab' }
+      }
+    };
+
+    it.each([
+      'ssh://git@git.example.test:2222/group/sub/repo.git',
+      'ssh://git@git.example.test/group/sub/repo.git',
+      'git@git.example.test:group/sub/repo.git'
+    ])('matches the SSH URL %s by hostname only', (input) => {
+      const r = resolveSlug(parseSlug(input), {
+        config: ported,
+        configDir: '/cfg'
+      });
+      expect(r.forgeName).toBe('lab');
+      expect(r.owner).toBe('group/sub');
+      expect(r.repo).toBe('repo');
+    });
+
+    it('matches an https URL on host and port', () => {
+      const r = resolveSlug(
+        parseSlug('https://git.example.test:8443/group/sub/repo'),
+        { config: ported, configDir: '/cfg' }
+      );
+      expect(r.forgeName).toBe('lab');
+    });
+
+    it('does not match an https URL on another port', () => {
+      expect(() =>
+        resolveSlug(parseSlug('https://git.example.test:9000/group/repo'), {
+          config: ported,
+          configDir: '/cfg'
+        })
+      ).toThrow(/No forge configured/);
+    });
+  });
+
+  describe('with a forge host on a default web port', () => {
+    function configWith(host: string): ForgeMapConfig {
+      return {
+        root: '/tmp/projects',
+        defaultForge: 'lab',
+        forges: { lab: { type: 'gitlab', host, dir: 'lab' } }
+      };
+    }
+
+    function resolveWith(host: string, input: string) {
+      return resolveSlug(parseSlug(input), {
+        config: configWith(host),
+        configDir: '/cfg'
+      });
+    }
+
+    it.each([
+      ['git.example.test:443', 'https://git.example.test:443/group/sub/repo'],
+      ['git.example.test:443', 'https://git.example.test/group/sub/repo'],
+      ['git.example.test', 'https://git.example.test:443/group/sub/repo'],
+      ['GIT.example.test:443', 'https://git.example.test/group/sub/repo'],
+      ['[2001:db8::1]:443', 'https://[2001:db8::1]/group/sub/repo'],
+      ['git.example.test:80', 'http://git.example.test/group/sub/repo'],
+      ['git.example.test:80', 'http://git.example.test:80/group/sub/repo'],
+      ['git.example.test:443', 'http://git.example.test:443/group/sub/repo'],
+      ['git.example.test', 'http://git.example.test/group/sub/repo']
+    ])('matches forge host %s from %s', (host, input) => {
+      const r = resolveWith(host, input);
+      expect(r.forgeName).toBe('lab');
+      expect(r.owner).toBe('group/sub');
+      expect(r.repo).toBe('repo');
+    });
+
+    it.each([
+      ['git.example.test', 'https://git.example.test:8443/group/repo'],
+      ['git.example.test:8443', 'https://git.example.test/group/repo'],
+      ['git.example.test:8443', 'https://git.example.test:443/group/repo'],
+      ['git.example.test:443', 'https://git.example.test:80/group/repo'],
+      ['git.example.test:443', 'http://git.example.test/group/repo']
+    ])('keeps forge host %s apart from %s', (host, input) => {
+      expect(() => resolveWith(host, input)).toThrow(/No forge configured/);
+    });
+  });
+
   it('errors on unknown forge name', () => {
     expect(() =>
       resolveSlug(parseSlug('nope:team/api'), { config, configDir: '/cfg' })

@@ -6,6 +6,11 @@ export interface BaseForgeConfig {
   type: ForgeType;
   host: string;
   dir: string;
+  /**
+   * Clone protocol for this forge, overriding the top-level `protocol`.
+   * Honoured by the `git`, `github` and `gitlab` adapters.
+   */
+  protocol?: GitProtocol;
 }
 
 export interface GitHubForgeConfig extends BaseForgeConfig {
@@ -26,8 +31,6 @@ export interface CodebergForgeConfig extends BaseForgeConfig {
 
 export interface GitForgeConfig extends BaseForgeConfig {
   type: 'git';
-  /** Default git URL protocol when cloning. SSH unless overridden. */
-  protocol?: GitProtocol;
 }
 
 export type ForgeConfig =
@@ -40,6 +43,12 @@ export type ForgeConfig =
 export interface ForgeMapConfig {
   root: string;
   defaultForge: string;
+  /**
+   * Clone protocol for every forge without a `protocol` of its own. Unset, a
+   * `git` forge clones over SSH and `github` / `gitlab` leave the choice to
+   * `gh` / `glab`.
+   */
+  protocol?: GitProtocol;
   forges: Record<string, ForgeConfig>;
 }
 
