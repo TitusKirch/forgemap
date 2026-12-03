@@ -61,6 +61,28 @@ describe('gitlabAdapter.clone', () => {
     }
   );
 
+  it('keeps group/sub/repo.git as the SSH repository path on a host with a port', async () => {
+    mockedHasCommand.mockResolvedValue(true);
+    mockedExec.mockResolvedValue({ code: 0 });
+    await gitlabAdapter.clone({
+      forge: { ...forge, host: 'git.example.test:8443' },
+      owner: 'group/sub',
+      repo: 'repo',
+      dest: '/tmp/group/sub/repo',
+      protocol: 'ssh'
+    });
+    expect(mockedExec).toHaveBeenCalledWith(
+      'glab',
+      [
+        'repo',
+        'clone',
+        'git@git.example.test:group/sub/repo.git',
+        '/tmp/group/sub/repo'
+      ],
+      { env: { GITLAB_HOST: 'git.example.test:8443' } }
+    );
+  });
+
   it('throws when glab exits non-zero', async () => {
     mockedHasCommand.mockResolvedValue(true);
     mockedExec.mockResolvedValue({ code: 1 });

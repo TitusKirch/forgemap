@@ -55,6 +55,27 @@ describe('git adapter URL builder', () => {
   });
 });
 
+describe('git adapter URL builder on a host with a port', () => {
+  const ported: GitForgeConfig = { ...forge, host: 'git.example.test:8443' };
+
+  it('drops the port from the SSH target', () => {
+    expect(
+      __test.buildCloneUrl({ forge: ported, owner: 'group/sub', repo: 'repo' })
+    ).toBe('git@git.example.test:group/sub/repo.git');
+  });
+
+  it('keeps the port in the HTTPS URL', () => {
+    expect(
+      __test.buildCloneUrl({
+        forge: ported,
+        owner: 'group/sub',
+        repo: 'repo',
+        protocol: 'https'
+      })
+    ).toBe('https://git.example.test:8443/group/sub/repo.git');
+  });
+});
+
 describe('gitAdapter.clone', () => {
   afterEach(() => {
     vi.clearAllMocks();

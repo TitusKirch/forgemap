@@ -284,7 +284,7 @@ The config is discovered by walking **up** from your current directory (so `forg
 | `defaultForge`       | Forge alias used when a slug is just `owner/repo` (no host or forge prefix).                              |
 | `protocol`           | Optional. `'ssh'` or `'https'` — the clone protocol for every forge without a `protocol` of its own. Unset, `git` forges clone over SSH and `github` / `gitlab` leave it to `gh` / `glab`. |
 | `forges.<name>.type` | `'github'` (shells out to `gh`), `'gitlab'` (shells out to `glab`, namespaces may nest) or `'git'` (plain `git clone`). `gitea` / `codeberg` reserved. |
-| `forges.<name>.host` | Hostname used to map full URLs and (for `git`) build the clone URL.                                       |
+| `forges.<name>.host` | Hostname, optionally with the web/HTTPS port (`git.example.test:8443`), used to map full URLs and build the clone URL. The port goes into HTTPS URLs and `GITLAB_HOST`, never into an SSH target — set a non-standard SSH port in `~/.ssh/config`. |
 | `forges.<name>.dir`  | Subdirectory under `root` where this forge's clones live.                                                 |
 | `forges.<name>.protocol` | Optional. `'ssh'` or `'https'` for this forge (`git`, `github`, `gitlab`), overriding the top-level `protocol`. Whatever form the slug takes — `owner/repo`, HTTPS or SSH URL — the clone uses it. Override per call with `--ssh` / `--https`; precedence is flag → forge → top-level. |
 

@@ -83,6 +83,22 @@ describe('githubAdapter.clone', () => {
     ]);
   });
 
+  it('drops the GitHub Enterprise port from the SSH target', async () => {
+    mockedHasCommand.mockResolvedValue(true);
+    mockedExec.mockResolvedValue({ code: 0 });
+    await githubAdapter.clone({
+      ...baseOpts,
+      forge: { type: 'github', host: 'ghe.acme.com:8443', dir: 'ghe' },
+      protocol: 'ssh'
+    });
+    expect(mockedExec).toHaveBeenCalledWith('gh', [
+      'repo',
+      'clone',
+      'git@ghe.acme.com:foo/bar.git',
+      '/tmp/foo/bar'
+    ]);
+  });
+
   it('throws when gh exits non-zero', async () => {
     mockedHasCommand.mockResolvedValue(true);
     mockedExec.mockResolvedValue({ code: 1 });
