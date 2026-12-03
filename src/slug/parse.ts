@@ -13,6 +13,13 @@ export interface ParsedSlug {
    */
   sshHost?: true;
   /**
+   * The scheme of an `http://` or `https://` URL. {@link host} is then the
+   * URL's authority with that scheme's default port already dropped, and the
+   * resolver drops the same default port from a forge's `host` before
+   * comparing the two.
+   */
+  webScheme?: 'http' | 'https';
+  /**
    * Everything before the repo segment, joined with `/`: one segment on a flat
    * forge (`kirchDev`), several on one whose namespaces nest (`group/sub`).
    * How deep it may go depends on the forge, which this parser deliberately
@@ -108,7 +115,11 @@ export function parseSlug(input: string): ParsedSlug {
     if (isSsh) {
       return { host: url.hostname, sshHost: true, ...splitPath(segments) };
     }
-    return { host: url.host, ...splitPath(segments) };
+    return {
+      host: url.host,
+      webScheme: scheme[1] as 'http' | 'https',
+      ...splitPath(segments)
+    };
   }
 
   // forge:namespace…/repo

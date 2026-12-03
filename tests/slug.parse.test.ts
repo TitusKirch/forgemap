@@ -20,6 +20,7 @@ describe('parseSlug', () => {
   it('parses https URL', () => {
     expect(parseSlug('https://github.com/foo/bar')).toEqual({
       host: 'github.com',
+      webScheme: 'https',
       owner: 'foo',
       repo: 'bar'
     });
@@ -28,6 +29,7 @@ describe('parseSlug', () => {
   it('parses https URL with .git suffix', () => {
     expect(parseSlug('https://github.com/foo/bar.git')).toEqual({
       host: 'github.com',
+      webScheme: 'https',
       owner: 'foo',
       repo: 'bar'
     });
@@ -124,10 +126,27 @@ describe('parseSlug', () => {
   it('leaves the port of an https URL on the host', () => {
     expect(parseSlug('https://git.example.test:8443/group/repo')).toEqual({
       host: 'git.example.test:8443',
+      webScheme: 'https',
       owner: 'group',
       repo: 'repo'
     });
   });
+
+  it.each([
+    ['https://git.example.test:443/group/repo', 'https', 'git.example.test'],
+    ['http://git.example.test:80/group/repo', 'http', 'git.example.test'],
+    ['http://git.example.test:443/group/repo', 'http', 'git.example.test:443']
+  ])(
+    'drops only the default port of the scheme from %s',
+    (input, webScheme, host) => {
+      expect(parseSlug(input)).toEqual({
+        host,
+        webScheme,
+        owner: 'group',
+        repo: 'repo'
+      });
+    }
+  );
 
   it('parses a nested namespace in the short form', () => {
     expect(parseSlug('group/sub/api')).toEqual({
@@ -147,6 +166,7 @@ describe('parseSlug', () => {
   it('parses a nested namespace in a URL', () => {
     expect(parseSlug('https://gitlab.com/group/sub/repo')).toEqual({
       host: 'gitlab.com',
+      webScheme: 'https',
       owner: 'group/sub',
       repo: 'repo'
     });
@@ -166,6 +186,7 @@ describe('parseSlug', () => {
       parseSlug('https://gitlab.com/group/sub/repo/-/merge_requests/1')
     ).toEqual({
       host: 'gitlab.com',
+      webScheme: 'https',
       owner: 'group/sub',
       repo: 'repo'
     });
@@ -231,6 +252,11 @@ describe('parseSlug', () => {
   it('parses a URL whose credential is wrapped across a line break', () => {
     expect(
       parseSlug('https://user:ghp_DUMMY\r\nTOKEN@github.com/owner/b')
-    ).toEqual({ host: 'github.com', owner: 'owner', repo: 'b' });
+    ).toEqual({
+      host: 'github.com',
+      webScheme: 'https',
+      owner: 'owner',
+      repo: 'b'
+    });
   });
 });

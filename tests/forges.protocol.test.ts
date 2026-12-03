@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ForgeConfig } from '../src/config/schema.ts';
-import { buildCloneUrl, resolveCloneProtocol } from '../src/forges/protocol.ts';
+import {
+  buildCloneUrl,
+  resolveCloneProtocol,
+  withoutDefaultPort
+} from '../src/forges/protocol.ts';
 
 const forge: ForgeConfig = { type: 'github', host: 'github.com', dir: 'gh' };
 
@@ -65,5 +69,20 @@ describe('buildCloneUrl', () => {
     expect(buildCloneUrl('github.com', 'foo', 'bar', 'https')).toBe(
       'https://github.com/foo/bar.git'
     );
+  });
+});
+
+describe('withoutDefaultPort', () => {
+  it.each([
+    ['git.example.test:443', 'https', 'git.example.test'],
+    ['git.example.test:80', 'http', 'git.example.test'],
+    ['[2001:db8::1]:443', 'https', '[2001:db8::1]'],
+    ['git.example.test:8443', 'https', 'git.example.test:8443'],
+    ['git.example.test:443', 'http', 'git.example.test:443'],
+    ['git.example.test:80', 'https', 'git.example.test:80'],
+    ['git.example.test', 'https', 'git.example.test'],
+    ['[2001:db8::1]', 'https', '[2001:db8::1]']
+  ] as const)('turns %s over %s into %s', (host, scheme, expected) => {
+    expect(withoutDefaultPort(host, scheme)).toBe(expected);
   });
 });

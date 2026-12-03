@@ -27,6 +27,24 @@ export function hostnameOf(host: string): string {
   return host.replace(/^(\[[^\]]*\]|[^:]*):\d+$/, '$1');
 }
 
+const DEFAULT_WEB_PORT = { http: 80, https: 443 } as const;
+
+/**
+ * `host` without its port when that port is `scheme`'s default —
+ * `git.example.test:443` becomes `git.example.test` for `https`, while
+ * `git.example.test:8443` (or `:443` for `http`) stays as it is. Two web
+ * endpoints are the same exactly when this gives the same string for both.
+ */
+export function withoutDefaultPort(
+  host: string,
+  scheme: 'http' | 'https'
+): string {
+  const match = /^(\[[^\]]*\]|[^:]*):(\d+)$/.exec(host);
+  return match && Number(match[2]) === DEFAULT_WEB_PORT[scheme]
+    ? match[1]!
+    : host;
+}
+
 /**
  * The clone URL for `owner/repo` on `host` in the given protocol. The HTTPS
  * URL keeps the forge's port; the SSH target never carries it, since the

@@ -78,6 +78,50 @@ describe('resolveSlug', () => {
     });
   });
 
+  describe('with a forge host on a default web port', () => {
+    function configWith(host: string): ForgeMapConfig {
+      return {
+        root: '/tmp/projects',
+        defaultForge: 'lab',
+        forges: { lab: { type: 'gitlab', host, dir: 'lab' } }
+      };
+    }
+
+    function resolveWith(host: string, input: string) {
+      return resolveSlug(parseSlug(input), {
+        config: configWith(host),
+        configDir: '/cfg'
+      });
+    }
+
+    it.each([
+      ['git.example.test:443', 'https://git.example.test:443/group/sub/repo'],
+      ['git.example.test:443', 'https://git.example.test/group/sub/repo'],
+      ['git.example.test', 'https://git.example.test:443/group/sub/repo'],
+      ['GIT.example.test:443', 'https://git.example.test/group/sub/repo'],
+      ['[2001:db8::1]:443', 'https://[2001:db8::1]/group/sub/repo'],
+      ['git.example.test:80', 'http://git.example.test/group/sub/repo'],
+      ['git.example.test:80', 'http://git.example.test:80/group/sub/repo'],
+      ['git.example.test:443', 'http://git.example.test:443/group/sub/repo'],
+      ['git.example.test', 'http://git.example.test/group/sub/repo']
+    ])('matches forge host %s from %s', (host, input) => {
+      const r = resolveWith(host, input);
+      expect(r.forgeName).toBe('lab');
+      expect(r.owner).toBe('group/sub');
+      expect(r.repo).toBe('repo');
+    });
+
+    it.each([
+      ['git.example.test', 'https://git.example.test:8443/group/repo'],
+      ['git.example.test:8443', 'https://git.example.test/group/repo'],
+      ['git.example.test:8443', 'https://git.example.test:443/group/repo'],
+      ['git.example.test:443', 'https://git.example.test:80/group/repo'],
+      ['git.example.test:443', 'http://git.example.test/group/repo']
+    ])('keeps forge host %s apart from %s', (host, input) => {
+      expect(() => resolveWith(host, input)).toThrow(/No forge configured/);
+    });
+  });
+
   it('errors on unknown forge name', () => {
     expect(() =>
       resolveSlug(parseSlug('nope:team/api'), { config, configDir: '/cfg' })

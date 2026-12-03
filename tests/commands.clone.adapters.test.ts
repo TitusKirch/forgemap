@@ -119,6 +119,32 @@ describe('clone through the forge adapters', () => {
     );
   });
 
+  it('finds a forge configured on the default HTTPS port from a URL naming that port', async () => {
+    await writeFile(
+      join(dir, 'forgemap.config.ts'),
+      `export default {
+  root: '.',
+  defaultForge: 'lab',
+  forges: {
+    lab: { type: 'gitlab', host: 'git.example.test:443', dir: 'lab' }
+  }
+};
+`,
+      'utf8'
+    );
+    await clone('https://git.example.test:443/group/sub/repo', { ssh: true });
+    expect(mockedExec).toHaveBeenCalledWith(
+      'glab',
+      [
+        'repo',
+        'clone',
+        'git@git.example.test:group/sub/repo.git',
+        join(dir, 'lab', 'group', 'sub', 'repo')
+      ],
+      { env: { GITLAB_HOST: 'git.example.test:443' } }
+    );
+  });
+
   it('leaves the forge port out of the SSH target on a git forge', async () => {
     await clone('plain:team/api');
     expect(mockedExec).toHaveBeenCalledWith('git', [
