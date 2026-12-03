@@ -36,6 +36,7 @@ describe('parseSlug', () => {
   it('parses SSH form', () => {
     expect(parseSlug('git@github.com:foo/bar.git')).toEqual({
       host: 'github.com',
+      sshHost: true,
       owner: 'foo',
       repo: 'bar'
     });
@@ -44,8 +45,52 @@ describe('parseSlug', () => {
   it('parses SSH form without .git', () => {
     expect(parseSlug('git@gitlab.acme.com:team/api')).toEqual({
       host: 'gitlab.acme.com',
+      sshHost: true,
       owner: 'team',
       repo: 'api'
+    });
+  });
+
+  it('parses an ssh:// URI', () => {
+    expect(parseSlug('ssh://git@github.com/foo/bar.git')).toEqual({
+      host: 'github.com',
+      sshHost: true,
+      owner: 'foo',
+      repo: 'bar'
+    });
+  });
+
+  it('parses an ssh:// URI without a user or .git suffix', () => {
+    expect(parseSlug('ssh://gitlab.acme.com/team/api')).toEqual({
+      host: 'gitlab.acme.com',
+      sshHost: true,
+      owner: 'team',
+      repo: 'api'
+    });
+  });
+
+  it('drops the SSH port of an ssh:// URI from the host', () => {
+    expect(
+      parseSlug('ssh://git@git.example.test:2222/group/sub/repo.git')
+    ).toEqual({
+      host: 'git.example.test',
+      sshHost: true,
+      owner: 'group/sub',
+      repo: 'repo'
+    });
+  });
+
+  it('rejects an ssh:// URI without a namespace/repo path', () => {
+    expect(() => parseSlug('ssh://git@github.com/foo')).toThrow(
+      /must contain a namespace and repo/
+    );
+  });
+
+  it('leaves the port of an https URL on the host', () => {
+    expect(parseSlug('https://git.example.test:8443/group/repo')).toEqual({
+      host: 'git.example.test:8443',
+      owner: 'group',
+      repo: 'repo'
     });
   });
 
@@ -75,6 +120,7 @@ describe('parseSlug', () => {
   it('parses a nested namespace over SSH', () => {
     expect(parseSlug('git@gitlab.com:group/sub/repo.git')).toEqual({
       host: 'gitlab.com',
+      sshHost: true,
       owner: 'group/sub',
       repo: 'repo'
     });

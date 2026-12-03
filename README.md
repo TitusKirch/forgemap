@@ -26,7 +26,7 @@ That's it. Every repo lands at a predictable `<root>/<forge.dir>/<namespace…>/
 ## ✨ Features
 
 - **🗂️ Predictable layout** — every clone goes to `<root>/<forge.dir>/<namespace…>/<repo>`, configured once. GitLab subgroups nest as deeply as they do upstream.
-- **🚪 Flexible slug syntax** — `owner/repo`, `forge:group/sub/repo`, full HTTPS URLs (a pasted `…/repo/-/merge_requests/1` still resolves to the repo), or SSH (`git@…:…`).
+- **🚪 Flexible slug syntax** — `owner/repo`, `forge:group/sub/repo`, full HTTPS URLs (a pasted `…/repo/-/merge_requests/1` still resolves to the repo), or SSH (`git@…:…`, `ssh://…`).
 - **🔍 List & fuzzy search** — `forgemap list` shows every local repo, `forgemap list <term>` filters by owner or repo name (powered by [Fuse.js](https://www.fusejs.io/)); `cd`, `path` and `open` take the same fuzzy terms.
 - **🤖 Forge-aware** — `type: 'github'` shells out to `gh`, `type: 'gitlab'` to `glab` (subgroups included); `type: 'git'` uses plain `git clone` with no extra dependencies.
 - **🔁 Mass sync + status** — `forgemap sync` fetches every clone in parallel, `forgemap status` shows branch / dirty / ahead / behind per repo — narrow either to given owners or forges with a repeatable `--filter`.
@@ -318,7 +318,8 @@ Example with the default config rooted at `~/projects`:
 | `work:team/api`                     | Named forge `work`, `team/api`.                        |
 | `https://github.com/foo/bar`        | Host matched against `forges[].host`.                  |
 | `https://github.com/foo/bar.git`    | Same, `.git` suffix stripped.                          |
-| `git@github.com:foo/bar.git`        | SSH form, host matched against `forges[].host`.        |
+| `git@github.com:foo/bar.git`        | SSH form, hostname matched against `forges[].host`.    |
+| `ssh://git@github.com:2222/foo/bar` | SSH URI; the SSH port is ignored and the hostname alone matches `forges[].host`. |
 
 </details>
 

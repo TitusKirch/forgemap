@@ -6,6 +6,13 @@ export interface ParsedSlug {
   /** Host if extracted from URL/SSH form */
   host?: string;
   /**
+   * Set when {@link host} came from an SSH spelling (`git@host:…` or
+   * `ssh://…`). The host is then a bare hostname — any port in an `ssh://`
+   * URI is an SSH port, says nothing about the forge, and is dropped — and it
+   * matches a forge by hostname only.
+   */
+  sshHost?: true;
+  /**
    * Everything before the repo segment, joined with `/`: one segment on a flat
    * forge (`kirchDev`), several on one whose namespaces nest (`group/sub`).
    * How deep it may go depends on the forge, which this parser deliberately
@@ -61,12 +68,14 @@ export function parseSlug(input: string): ParsedSlug {
   if (ssh) {
     return {
       host: ssh[1],
+      sshHost: true,
       ...splitPath([...ssh[2]!.split('/'), ssh[3]!])
     };
   }
 
-  // https://host/namespace…/repo(.git) or http://...
-  if (/^https?:\/\//.test(trimmed)) {
+  // https://host/namespace…/repo(.git), http://… or ssh://[user@]host[:port]/…
+  const scheme = /^(https?|ssh):\/\//.exec(trimmed);
+  if (scheme) {
     let url: URL;
     try {
       url = new URL(trimmed);
@@ -83,6 +92,9 @@ export function parseSlug(input: string): ParsedSlug {
       throw new Error(
         `URL must contain a namespace and repo: ${redactSlugInput(trimmed)}`
       );
+    }
+    if (scheme[1] === 'ssh') {
+      return { host: url.hostname, sshHost: true, ...splitPath(segments) };
     }
     return { host: url.host, ...splitPath(segments) };
   }
