@@ -1,3 +1,5 @@
+import { redactSlugInput } from './redact.ts';
+
 export interface ParsedSlug {
   /** Forge alias if explicitly specified via `<forge>:<namespace>/<repo>` */
   forgeName?: string;
@@ -69,7 +71,7 @@ export function parseSlug(input: string): ParsedSlug {
     try {
       url = new URL(trimmed);
     } catch {
-      throw new Error(`Invalid URL: ${trimmed}`);
+      throw new Error(`Invalid URL: ${redactSlugInput(trimmed)}`);
     }
     let segments = url.pathname.split('/').filter(Boolean);
     // GitLab hangs everything the web UI offers off a `/-/` separator
@@ -78,7 +80,9 @@ export function parseSlug(input: string): ParsedSlug {
     const separator = segments.indexOf('-');
     if (separator !== -1) segments = segments.slice(0, separator);
     if (segments.length < 2) {
-      throw new Error(`URL must contain a namespace and repo: ${trimmed}`);
+      throw new Error(
+        `URL must contain a namespace and repo: ${redactSlugInput(trimmed)}`
+      );
     }
     return { host: url.host, ...splitPath(segments) };
   }
@@ -98,5 +102,6 @@ export function parseSlug(input: string): ParsedSlug {
     return splitPath([...short[1]!.split('/'), short[2]!]);
   }
 
-  throw new Error(`Unrecognized slug format: ${input}`);
+  // Errors are printed — never echo a pasted credential back (#136).
+  throw new Error(`Unrecognized slug format: ${redactSlugInput(input)}`);
 }

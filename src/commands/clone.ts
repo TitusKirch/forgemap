@@ -9,6 +9,7 @@ import { resolveCloneProtocol } from '../forges/protocol.ts';
 import { getForgeAdapter } from '../forges/registry.ts';
 import { appendCachedRepo } from '../repos/cache.ts';
 import { parseSlug } from '../slug/parse.ts';
+import { redactSlugInput } from '../slug/redact.ts';
 import { resolveSlug } from '../slug/resolve.ts';
 
 type CloneOutcome = 'cloned' | 'skipped';
@@ -140,17 +141,22 @@ export const cloneCommand = defineCommand({
     }
 
     // Several clones: sequential, in argument order, and a failure stops
-    // only its own entry (TitusKirch/forgemap#136).
+    // only its own entry (TitusKirch/forgemap#136). Entries are reported by
+    // their redacted form: a pasted URL may carry an access token, and the
+    // summary lands in terminal and CI logs.
     const cloned: string[] = [];
     const skipped: string[] = [];
     const failed: string[] = [];
     for (const input of inputs) {
+      const label = redactSlugInput(input);
       try {
         const outcome = await cloneOne(input, ctx);
-        (outcome === 'cloned' ? cloned : skipped).push(input);
+        (outcome === 'cloned' ? cloned : skipped).push(label);
       } catch (error) {
-        consola.error(`${input}: ${errorMessage(error)}`);
-        failed.push(input);
+        // A nested message may still echo the raw argument; print none of it.
+        const message = errorMessage(error).replaceAll(input.trim(), label);
+        consola.error(`${label}: ${message}`);
+        failed.push(label);
       }
     }
 

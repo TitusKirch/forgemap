@@ -113,4 +113,24 @@ describe('parseSlug', () => {
   it('rejects malformed http URLs', () => {
     expect(() => parseSlug('https://')).toThrow(/Invalid URL|must contain/);
   });
+
+  it('keeps URL credentials, query strings and fragments out of its errors', () => {
+    const inputs = [
+      'https://user:ghp_DUMMYTOKEN@github.com/only-one',
+      'https://github.com/only-one?token=ghp_DUMMYTOKEN',
+      'https://user:ghp_DUMMYTOKEN@exa mple.com/o/r',
+      'ftp://user:ghp_DUMMYTOKEN@github.com/o/r',
+      'user:ghp_DUMMYTOKEN@github.com/o/r'
+    ];
+    for (const input of inputs) {
+      let message = '';
+      try {
+        parseSlug(input);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message, input).not.toBe('');
+      expect(message, input).not.toContain('ghp_DUMMYTOKEN');
+    }
+  });
 });

@@ -377,6 +377,51 @@ describe('cloneCommand — several arguments (#136)', () => {
     ]);
   });
 
+  it('keeps URL credentials out of the summary and every diagnostic, on both output streams', async () => {
+    const SECRET = 'ghp_DUMMYTOKEN';
+    await mkdir(join(dir, 'comGithub', 'owner', 'b'), { recursive: true });
+    cloneMock.mockImplementation(async ({ repo }: { repo: string }) => {
+      // A nested message echoing the raw argument must be scrubbed too.
+      if (repo === 'c') {
+        throw new Error(
+          `network down: https://user:${SECRET}@github.com/owner/c`
+        );
+      }
+    });
+    const level = consola.level;
+    consola.level = 5;
+    const stderr: string[] = [];
+    const writeErr = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      stderr.push(typeof chunk === 'string' ? chunk : chunk.toString());
+      return true;
+    }) as typeof process.stderr.write;
+    let run: Awaited<ReturnType<typeof cli>>;
+    try {
+      run = await cli([
+        `https://user:${SECRET}@github.com/owner/a.git?t=${SECRET}#${SECRET}`,
+        `https://${SECRET}@github.com/owner/b`,
+        `https://user:${SECRET}@github.com/owner/c`,
+        `https://user:${SECRET}@github.com/only-one`,
+        `https://user:${SECRET}@unknown.example.com/x/y`
+      ]);
+    } finally {
+      process.stderr.write = writeErr;
+      consola.level = level;
+    }
+    const out = `${run.out}\n${stderr.join('')}`;
+    expect(run.exit).toBe(1);
+    expect(cloneMock.mock.calls.map((c) => c[0].repo)).toEqual(['a', 'c']);
+    expect(out).toMatch(/1 cloned, 1 skipped, 3 failed/);
+    expect(out).toContain('github.com/owner/a');
+    expect(out).toContain('github.com/owner/b');
+    expect(out).toContain('github.com/owner/c');
+    expect(out).toContain('github.com/only-one');
+    expect(out).toContain('unknown.example.com/x/y');
+    expect(out).toContain('network down');
+    expect(out).not.toContain(SECRET);
+  });
+
   it('refuses --ssh with --https before cloning anything', async () => {
     silence();
     const run = await cli(['owner/a', 'owner/b', '--ssh', '--https']);
