@@ -11,25 +11,99 @@ import { appendCachedRepo } from '../repos/cache.ts';
 import { parseSlug } from '../slug/parse.ts';
 import { resolveSlug } from '../slug/resolve.ts';
 
+type CloneOutcome = 'cloned' | 'skipped';
+
+interface CloneContext {
+  loaded: Awaited<ReturnType<typeof loadForgeMapConfig>>;
+  configDir: string;
+  /** `--ssh` / `--https`, applied to every entry of the call. */
+  flag: GitProtocol | undefined;
+}
+
+/**
+ * Clone one argument. Throws on an invalid slug, an unconfigured host or a
+ * failed clone; the caller decides what a failure means for the rest of the
+ * call.
+ */
+async function cloneOne(
+  input: string,
+  ctx: CloneContext
+): Promise<CloneOutcome> {
+  const { loaded, configDir } = ctx;
+  const parsed = parseSlug(input);
+  const resolved = resolveSlug(parsed, {
+    config: loaded.config,
+    configDir
+  });
+
+  const protocol = resolveCloneProtocol(
+    ctx.flag,
+    resolved.forge,
+    loaded.config
+  );
+
+  if (existsSync(resolved.localPath)) {
+    consola.info(`Already cloned at ${resolved.localPath}`);
+    return 'skipped';
+  }
+
+  await mkdir(dirname(resolved.localPath), { recursive: true });
+
+  const adapter = getForgeAdapter(resolved.forge.type);
+  await adapter.clone({
+    forge: resolved.forge,
+    owner: resolved.owner,
+    repo: resolved.repo,
+    dest: resolved.localPath,
+    protocol
+  });
+
+  // Keep the scan cache hot so the next `list`/`cd`/`status` doesn't
+  // pay for an invalidation walk just because we added one repo.
+  await appendCachedRepo(
+    { config: loaded.config, configDir },
+    {
+      forgeName: resolved.forgeName,
+      forge: resolved.forge,
+      owner: resolved.owner,
+      repo: resolved.repo,
+      localPath: resolved.localPath,
+      slug: `${resolved.owner}/${resolved.repo}`
+    }
+  );
+
+  consola.success(
+    `Cloned ${resolved.owner}/${resolved.repo} → ${resolved.localPath}`
+  );
+  return 'cloned';
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export const cloneCommand = defineCommand({
   meta: {
     name: 'clone',
-    description: 'Clone a repo into the configured local layout'
+    description: 'Clone one or more repos into the configured local layout'
   },
   args: {
     slug: {
       type: 'positional',
-      description: 'owner/repo, forge:owner/repo, or full URL',
+      description:
+        'owner/repo, forge:owner/repo, or full URL — several, space-separated, are cloned one after the other',
       required: true
     },
     ssh: {
       type: 'boolean',
-      description: 'Clone over SSH, overriding the configured protocol',
+      description:
+        'Clone every repo over SSH, overriding the configured protocol',
       default: false
     },
     https: {
       type: 'boolean',
-      description: 'Clone over HTTPS, overriding the configured protocol',
+      description:
+        'Clone every repo over HTTPS, overriding the configured protocol',
       default: false
     },
     config: {
@@ -44,53 +118,50 @@ export const cloneCommand = defineCommand({
       return;
     }
 
+    // citty maps the first positional onto `slug` and keeps every positional
+    // in `_`; fall back to `slug` for callers that hand in args directly.
+    const inputs = args._.length > 0 ? args._.map(String) : [args.slug];
+
     const loaded = await loadForgeMapConfig({ configFile: args.config });
-    const parsed = parseSlug(args.slug);
     const configDir = loaded.configFile
       ? dirname(loaded.configFile)
       : loaded.cwd;
-    const resolved = resolveSlug(parsed, {
-      config: loaded.config,
-      configDir
-    });
 
     let flag: GitProtocol | undefined;
     if (args.ssh) flag = 'ssh';
     else if (args.https) flag = 'https';
-    const protocol = resolveCloneProtocol(flag, resolved.forge, loaded.config);
 
-    if (existsSync(resolved.localPath)) {
-      consola.info(`Already cloned at ${resolved.localPath}`);
+    const ctx: CloneContext = { loaded, configDir, flag };
+
+    // A single clone keeps its original contract: a failure propagates.
+    if (inputs.length === 1) {
+      await cloneOne(inputs[0]!, ctx);
       return;
     }
 
-    await mkdir(dirname(resolved.localPath), { recursive: true });
-
-    const adapter = getForgeAdapter(resolved.forge.type);
-    await adapter.clone({
-      forge: resolved.forge,
-      owner: resolved.owner,
-      repo: resolved.repo,
-      dest: resolved.localPath,
-      protocol
-    });
-
-    // Keep the scan cache hot so the next `list`/`cd`/`status` doesn't
-    // pay for an invalidation walk just because we added one repo.
-    await appendCachedRepo(
-      { config: loaded.config, configDir },
-      {
-        forgeName: resolved.forgeName,
-        forge: resolved.forge,
-        owner: resolved.owner,
-        repo: resolved.repo,
-        localPath: resolved.localPath,
-        slug: `${resolved.owner}/${resolved.repo}`
+    // Several clones: sequential, in argument order, and a failure stops
+    // only its own entry (TitusKirch/forgemap#136).
+    const cloned: string[] = [];
+    const skipped: string[] = [];
+    const failed: string[] = [];
+    for (const input of inputs) {
+      try {
+        const outcome = await cloneOne(input, ctx);
+        (outcome === 'cloned' ? cloned : skipped).push(input);
+      } catch (error) {
+        consola.error(`${input}: ${errorMessage(error)}`);
+        failed.push(input);
       }
-    );
+    }
 
-    consola.success(
-      `Cloned ${resolved.owner}/${resolved.repo} → ${resolved.localPath}`
+    consola.log('');
+    consola.log(
+      `${cloned.length} cloned, ${skipped.length} skipped, ${failed.length} failed`
     );
+    if (cloned.length > 0) consola.log(`Cloned:  ${cloned.join(' ')}`);
+    if (skipped.length > 0) consola.log(`Skipped: ${skipped.join(' ')}`);
+    if (failed.length > 0) consola.log(`Failed:  ${failed.join(' ')}`);
+
+    if (failed.length > 0) process.exitCode = 1;
   }
 });

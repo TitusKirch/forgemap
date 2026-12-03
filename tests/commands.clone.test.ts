@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import consola from 'consola';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const cloneMock = vi.fn();
@@ -10,6 +11,7 @@ vi.mock('../src/forges/registry.ts', () => ({
 }));
 
 import { cloneCommand } from '../src/commands/clone.ts';
+import { runCli } from './helpers/citty.ts';
 
 const FIXTURE_CONFIG = `export default {
   root: '.',
@@ -206,5 +208,179 @@ describe('cloneCommand protocol precedence', () => {
 `);
     await runClone(dir, 'group/api', { https: true });
     expect(cloneMock.mock.calls[0]![0].protocol).toBe('https');
+  });
+});
+
+describe('cloneCommand — several arguments (#136)', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await setup();
+    cloneMock.mockReset();
+    cloneMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    process.exitCode = undefined;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  function cli(args: string[]): ReturnType<typeof runCli> {
+    return runCli(cloneCommand, [
+      ...args,
+      '--config',
+      join(dir, 'forgemap.config.ts')
+    ]);
+  }
+
+  interface Spy {
+    mock: { calls: unknown[][] };
+  }
+
+  function silence(): Record<
+    'info' | 'success' | 'error' | 'warn' | 'log',
+    Spy
+  > {
+    return {
+      info: vi.spyOn(consola, 'info').mockImplementation(() => {}),
+      success: vi.spyOn(consola, 'success').mockImplementation(() => {}),
+      error: vi.spyOn(consola, 'error').mockImplementation(() => {}),
+      warn: vi.spyOn(consola, 'warn').mockImplementation(() => {}),
+      log: vi.spyOn(consola, 'log').mockImplementation(() => {})
+    };
+  }
+
+  function printed(spy: Spy): string {
+    return spy.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
+  }
+
+  it('clones every argument — slug, HTTPS URL and SSH URL mixed — in argument order', async () => {
+    silence();
+    const run = await cli([
+      'owner/a',
+      'https://github.com/owner/b',
+      'git@gitlab.acme.com:group/c.git'
+    ]);
+    expect(run.exit).toBeUndefined();
+    expect(cloneMock).toHaveBeenCalledTimes(3);
+    expect(cloneMock.mock.calls.map((c) => c[0].dest)).toEqual([
+      join(dir, 'comGithub', 'owner', 'a'),
+      join(dir, 'comGithub', 'owner', 'b'),
+      join(dir, 'comGitlabAcme', 'group', 'c')
+    ]);
+  });
+
+  it('clones sequentially — the next clone starts only after the previous one finished', async () => {
+    silence();
+    const events: string[] = [];
+    cloneMock.mockImplementation(async ({ repo }: { repo: string }) => {
+      events.push(`start ${repo}`);
+      await new Promise((r) => setTimeout(r, 5));
+      events.push(`end ${repo}`);
+    });
+    await cli(['owner/a', 'owner/b', 'owner/c']);
+    expect(events).toEqual([
+      'start a',
+      'end a',
+      'start b',
+      'end b',
+      'start c',
+      'end c'
+    ]);
+  });
+
+  it('reports and skips entries whose destination already exists, cloning the rest', async () => {
+    const spies = silence();
+    await mkdir(join(dir, 'comGithub', 'owner', 'b'), { recursive: true });
+    const run = await cli(['owner/a', 'owner/b', 'owner/c']);
+    expect(run.exit).toBeUndefined();
+    expect(cloneMock.mock.calls.map((c) => c[0].repo)).toEqual(['a', 'c']);
+    expect(printed(spies.info)).toContain(
+      `Already cloned at ${join(dir, 'comGithub', 'owner', 'b')}`
+    );
+  });
+
+  it('a failure stops only its own entry: every argument is attempted and the run exits 1', async () => {
+    const spies = silence();
+    cloneMock.mockImplementation(async ({ repo }: { repo: string }) => {
+      if (repo === 'b') throw new Error('network down');
+    });
+    const run = await cli([
+      'owner/a',
+      'owner/b',
+      'not a slug',
+      'https://unknown.example.com/x/y',
+      'owner/c'
+    ]);
+    expect(run.exit).toBe(1);
+    expect(cloneMock.mock.calls.map((c) => c[0].repo)).toEqual(['a', 'b', 'c']);
+    const errors = printed(spies.error);
+    expect(errors).toContain('owner/b');
+    expect(errors).toContain('network down');
+    expect(errors).toContain('not a slug');
+    expect(errors).toContain('https://unknown.example.com/x/y');
+  });
+
+  it('prints a summary listing cloned, skipped and failed entries', async () => {
+    const spies = silence();
+    await mkdir(join(dir, 'comGithub', 'owner', 'b'), { recursive: true });
+    cloneMock.mockImplementation(async ({ repo }: { repo: string }) => {
+      if (repo === 'c') throw new Error('boom');
+    });
+    await cli(['owner/a', 'owner/b', 'owner/c']);
+    const out = [spies.log, spies.info, spies.error, spies.success]
+      .map(printed)
+      .join('\n');
+    expect(out).toMatch(/1 cloned, 1 skipped, 1 failed/);
+    expect(out).toMatch(/Cloned:\s+owner\/a/);
+    expect(out).toMatch(/Skipped:\s+owner\/b/);
+    expect(out).toMatch(/Failed:\s+owner\/c/);
+  });
+
+  it('exits 0 when every entry was cloned or skipped', async () => {
+    silence();
+    await mkdir(join(dir, 'comGithub', 'owner', 'a'), { recursive: true });
+    const run = await cli(['owner/a', 'owner/b']);
+    expect(run.exit).toBeUndefined();
+  });
+
+  it('applies --ssh to every entry', async () => {
+    silence();
+    await cli(['work:team/one', 'work:team/two', '--ssh']);
+    expect(cloneMock.mock.calls.map((c) => c[0].protocol)).toEqual([
+      'ssh',
+      'ssh'
+    ]);
+  });
+
+  it("resolves the configured protocol per entry, by each entry's own forge", async () => {
+    silence();
+    await writeFile(
+      join(dir, 'forgemap.config.ts'),
+      `export default {
+  root: '.',
+  defaultForge: 'github',
+  protocol: 'https',
+  forges: {
+    github: { type: 'github', host: 'github.com', dir: 'comGithub', protocol: 'ssh' },
+    work: { type: 'git', host: 'gitlab.acme.com', dir: 'comGitlabAcme' }
+  }
+};
+`,
+      'utf8'
+    );
+    await cli(['owner/a', 'work:team/b']);
+    expect(cloneMock.mock.calls.map((c) => c[0].protocol)).toEqual([
+      'ssh',
+      'https'
+    ]);
+  });
+
+  it('refuses --ssh with --https before cloning anything', async () => {
+    silence();
+    const run = await cli(['owner/a', 'owner/b', '--ssh', '--https']);
+    expect(run.exit).toBe(1);
+    expect(cloneMock).not.toHaveBeenCalled();
   });
 });

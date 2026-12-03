@@ -67,6 +67,7 @@ forgemap clone kirchDev/laravel-pbac     # default forge
 forgemap clone github:TitusKirch/forgemap
 forgemap clone https://github.com/foo/bar
 forgemap clone https://github.com/foo/bar --ssh   # SSH remote, whatever form the input takes
+forgemap clone owner/a https://github.com/owner/b git@gitlab.com:group/c.git   # several at once
 
 forgemap cd kirchDev/laravel-pbac        # exact slug → direct cd
 forgemap cd laravel                      # fuzzy single match → direct cd
