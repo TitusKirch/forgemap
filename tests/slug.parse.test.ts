@@ -92,6 +92,35 @@ describe('parseSlug', () => {
     );
   });
 
+  it('rejects an ssh:// URI without a hostname', () => {
+    expect(() => parseSlug('ssh:///group/repo')).toThrow(
+      'URL must contain a host: ssh:///group/repo'
+    );
+  });
+
+  it('never echoes credentials when an ssh:// URI lacks a hostname', () => {
+    expect(() => parseSlug('ssh://user:s3cret@/group/repo')).toThrow(
+      /^(?!.*s3cret)/
+    );
+  });
+
+  it('keeps a literal /-/ segment in an ssh:// URI path', () => {
+    expect(
+      parseSlug('ssh://git@git.example.test:2222/group/sub/-/repo.git')
+    ).toEqual({
+      host: 'git.example.test',
+      sshHost: true,
+      owner: 'group/sub/-',
+      repo: 'repo'
+    });
+  });
+
+  it('reads an ssh:// URI path like its scp-style spelling', () => {
+    expect(
+      parseSlug('ssh://git@git.example.test/group/sub/-/repo.git')
+    ).toEqual(parseSlug('git@git.example.test:group/sub/-/repo.git'));
+  });
+
   it('leaves the port of an https URL on the host', () => {
     expect(parseSlug('https://git.example.test:8443/group/repo')).toEqual({
       host: 'git.example.test:8443',

@@ -83,18 +83,29 @@ export function parseSlug(input: string): ParsedSlug {
       // Unparsable, so there is no safe form of it to show.
       throw new Error('Invalid URL');
     }
+    // `ssh:///group/repo` parses with an empty hostname; without a host the
+    // resolver would fall through to the default forge and clone the wrong
+    // repository.
+    if (!url.hostname) {
+      throw new Error(`URL must contain a host: ${displaySlugInput(trimmed)}`);
+    }
+    const isSsh = scheme[1] === 'ssh';
     let segments = url.pathname.split('/').filter(Boolean);
     // GitLab hangs everything the web UI offers off a `/-/` separator
     // (`…/repo/-/merge_requests/1`). Pasting from the browser is why the URL
-    // form exists at all, so cut there rather than parsing the tail.
-    const separator = segments.indexOf('-');
-    if (separator !== -1) segments = segments.slice(0, separator);
+    // form exists at all, so cut there rather than parsing the tail. An SSH
+    // URI is a clone target, never a browser link: like the scp spelling, it
+    // keeps every segment.
+    if (!isSsh) {
+      const separator = segments.indexOf('-');
+      if (separator !== -1) segments = segments.slice(0, separator);
+    }
     if (segments.length < 2) {
       throw new Error(
         `URL must contain a namespace and repo: ${displaySlugInput(trimmed)}`
       );
     }
-    if (scheme[1] === 'ssh') {
+    if (isSsh) {
       return { host: url.hostname, sshHost: true, ...splitPath(segments) };
     }
     return { host: url.host, ...splitPath(segments) };

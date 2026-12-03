@@ -71,6 +71,24 @@ describe('clone through the forge adapters', () => {
     ]);
   });
 
+  it('rejects an ssh:// URI without a hostname before any adapter runs', async () => {
+    await expect(clone('ssh:///group/repo', { ssh: true })).rejects.toThrow(
+      /must contain a host/
+    );
+    expect(mockedExec).not.toHaveBeenCalled();
+  });
+
+  it('keeps the full ssh:// repository path, /-/ included, when converting to HTTPS', async () => {
+    await clone('ssh://git@plain.example.test:2222/group/sub/-/repo.git', {
+      https: true
+    });
+    expect(mockedExec).toHaveBeenCalledWith('git', [
+      'clone',
+      'https://plain.example.test:8443/group/sub/-/repo.git',
+      join(dir, 'plain', 'group', 'sub', '-', 'repo')
+    ]);
+  });
+
   it('finds a ported forge from an ssh:// URI with its own SSH port', async () => {
     await clone('ssh://git@git.example.test:2222/group/sub/repo.git', {
       https: true
