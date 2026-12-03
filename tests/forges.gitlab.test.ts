@@ -44,6 +44,23 @@ describe('gitlabAdapter.clone', () => {
     );
   });
 
+  it.each([
+    ['ssh', 'git@gitlab.acme.com:group/sub/api.git'],
+    ['https', 'https://gitlab.acme.com/group/sub/api.git']
+  ] as const)(
+    "hands glab a %s URL so the protocol overrides glab's own setting",
+    async (protocol, url) => {
+      mockedHasCommand.mockResolvedValue(true);
+      mockedExec.mockResolvedValue({ code: 0 });
+      await gitlabAdapter.clone({ ...baseOpts, protocol });
+      expect(mockedExec).toHaveBeenCalledWith(
+        'glab',
+        ['repo', 'clone', url, '/tmp/group/sub/api'],
+        { env: { GITLAB_HOST: 'gitlab.acme.com' } }
+      );
+    }
+  );
+
   it('throws when glab exits non-zero', async () => {
     mockedHasCommand.mockResolvedValue(true);
     mockedExec.mockResolvedValue({ code: 1 });

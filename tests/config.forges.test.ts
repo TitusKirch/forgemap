@@ -54,19 +54,34 @@ describe('buildForge', () => {
     ).toEqual({ type: 'github', host: 'github.com', dir: 'gh' });
   });
 
-  it('omits protocol for git unless it is https', () => {
+  it('omits protocol when none was given', () => {
     expect(buildForge({ type: 'git', host: 'h', dir: 'd' })).toEqual({
       type: 'git',
       host: 'h',
       dir: 'd'
     });
-    expect(
-      buildForge({ type: 'git', host: 'h', dir: 'd', protocol: 'ssh' })
-    ).toEqual({ type: 'git', host: 'h', dir: 'd' });
-    expect(
-      buildForge({ type: 'git', host: 'h', dir: 'd', protocol: 'https' })
-    ).toEqual({ type: 'git', host: 'h', dir: 'd', protocol: 'https' });
   });
+
+  it.each(['git', 'github', 'gitlab'] as const)(
+    'keeps an explicit ssh or https protocol on a %s forge',
+    (type) => {
+      expect(
+        buildForge({ type, host: 'h', dir: 'd', protocol: 'ssh' })
+      ).toEqual({ type, host: 'h', dir: 'd', protocol: 'ssh' });
+      expect(
+        buildForge({ type, host: 'h', dir: 'd', protocol: 'https' })
+      ).toEqual({ type, host: 'h', dir: 'd', protocol: 'https' });
+    }
+  );
+
+  it.each(['gitea', 'codeberg'] as const)(
+    'drops the protocol on a %s forge, which has no adapter',
+    (type) => {
+      expect(
+        buildForge({ type, host: 'h', dir: 'd', protocol: 'ssh' })
+      ).toEqual({ type, host: 'h', dir: 'd' });
+    }
+  );
 });
 
 describe('mutators', () => {
@@ -109,12 +124,33 @@ describe('mutators', () => {
     });
   });
 
-  it('editForge drops protocol when the resulting type is not git', () => {
+  it('editForge keeps protocol when the type changes between git, github and gitlab', () => {
     const config: EditableConfig = {
       forges: { c: { type: 'git', host: 'h', dir: 'd', protocol: 'https' } }
     };
     editForge(config, 'c', { type: 'github' });
-    expect(config.forges!.c).toEqual({ type: 'github', host: 'h', dir: 'd' });
+    expect(config.forges!.c).toEqual({
+      type: 'github',
+      host: 'h',
+      dir: 'd',
+      protocol: 'https'
+    });
+  });
+
+  it('editForge drops protocol when the resulting type has no adapter', () => {
+    const config: EditableConfig = {
+      forges: { c: { type: 'git', host: 'h', dir: 'd', protocol: 'https' } }
+    };
+    editForge(config, 'c', { type: 'gitea' });
+    expect(config.forges!.c).toEqual({ type: 'gitea', host: 'h', dir: 'd' });
+  });
+
+  it('editForge sets protocol on a gitlab forge', () => {
+    const config: EditableConfig = {
+      forges: { c: { type: 'gitlab', host: 'h', dir: 'd' } }
+    };
+    editForge(config, 'c', { protocol: 'ssh' });
+    expect(config.forges!.c!.protocol).toBe('ssh');
   });
 
   it('editForge sets and clears protocol on a git forge', () => {

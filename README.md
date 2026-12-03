@@ -66,6 +66,7 @@ Already installed? `forgemap self-update` checks the registry, tells you which p
 forgemap clone kirchDev/laravel-pbac     # default forge
 forgemap clone github:TitusKirch/forgemap
 forgemap clone https://github.com/foo/bar
+forgemap clone https://github.com/foo/bar --ssh   # SSH remote, whatever form the input takes
 
 forgemap cd kirchDev/laravel-pbac        # exact slug → direct cd
 forgemap cd laravel                      # fuzzy single match → direct cd
@@ -262,7 +263,7 @@ export default defineForgeMapConfig({
       type: 'git',             // plain `git clone` — no forge CLI needed
       host: 'git.example.com',
       dir: 'comGitExample',
-      protocol: 'ssh'          // optional, ssh is the default
+      protocol: 'ssh'          // optional — clone protocol, see below
     }
   }
 });
@@ -280,10 +281,11 @@ The config is discovered by walking **up** from your current directory (so `forg
 | :------------------- | :-------------------------------------------------------------------------------------------------------- |
 | `root`               | Base directory for all clones. Relative paths resolve against the config file's directory.                |
 | `defaultForge`       | Forge alias used when a slug is just `owner/repo` (no host or forge prefix).                              |
+| `protocol`           | Optional. `'ssh'` or `'https'` — the clone protocol for every forge without a `protocol` of its own. Unset, `git` forges clone over SSH and `github` / `gitlab` leave it to `gh` / `glab`. |
 | `forges.<name>.type` | `'github'` (shells out to `gh`), `'gitlab'` (shells out to `glab`, namespaces may nest) or `'git'` (plain `git clone`). `gitea` / `codeberg` reserved. |
 | `forges.<name>.host` | Hostname used to map full URLs and (for `git`) build the clone URL.                                       |
 | `forges.<name>.dir`  | Subdirectory under `root` where this forge's clones live.                                                 |
-| `forges.<name>.protocol` | `git`-type only. `'ssh'` (default) or `'https'`. Override per call with `--ssh` / `--https`.          |
+| `forges.<name>.protocol` | Optional. `'ssh'` or `'https'` for this forge (`git`, `github`, `gitlab`), overriding the top-level `protocol`. Whatever form the slug takes — `owner/repo`, HTTPS or SSH URL — the clone uses it. Override per call with `--ssh` / `--https`; precedence is flag → forge → top-level. |
 
 </details>
 

@@ -130,7 +130,7 @@ describe('forge add', () => {
     expect(written).toContain("defaultForge: 'work'");
   });
 
-  it('keeps protocol only for https', async () => {
+  it('keeps an explicit ssh as well as https', async () => {
     await writeFile(config, CONFIG);
     await runCli(forgeAddCommand, [
       'sshf',
@@ -158,8 +158,58 @@ describe('forge add', () => {
     ]);
     const written = await readFile(config, 'utf8');
     expect(written).toContain("protocol: 'https'");
-    // the ssh forge carries no protocol line of its own
-    expect(written.match(/protocol:/g)).toHaveLength(1);
+    expect(written).toContain("protocol: 'ssh'");
+    expect(written.match(/protocol:/g)).toHaveLength(2);
+  });
+
+  it.each(['github', 'gitlab'] as const)(
+    'writes --protocol on a %s forge',
+    async (type) => {
+      await writeFile(config, CONFIG);
+      await runCli(forgeAddCommand, [
+        'other',
+        '--type',
+        type,
+        '--host',
+        'h.example.com',
+        '--dir',
+        'd',
+        '--protocol',
+        'ssh',
+        '--yes'
+      ]);
+      const written = await readFile(config, 'utf8');
+      expect(written).toContain("protocol: 'ssh'");
+    }
+  );
+
+  it('rejects an invalid protocol on a github forge', async () => {
+    await writeFile(config, CONFIG);
+    const res = await runCli(forgeAddCommand, [
+      'other',
+      '--type',
+      'github',
+      '--dir',
+      'd',
+      '--protocol',
+      'ftp',
+      '--yes'
+    ]);
+    expect(res.exit).toBe(1);
+  });
+
+  it('renders a github protocol into a freshly created config', async () => {
+    await runCli(forgeAddCommand, [
+      'gh',
+      '--type',
+      'github',
+      '--dir',
+      'gh',
+      '--protocol',
+      'ssh',
+      '--yes'
+    ]);
+    expect(await readFile(config, 'utf8')).toContain("protocol: 'ssh'");
   });
 
   it('rejects a duplicate key', async () => {

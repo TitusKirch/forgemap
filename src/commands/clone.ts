@@ -5,6 +5,7 @@ import consola from 'consola';
 import { dirname } from 'pathe';
 import { loadForgeMapConfig } from '../config/load.ts';
 import type { GitProtocol } from '../config/schema.ts';
+import { resolveCloneProtocol } from '../forges/protocol.ts';
 import { getForgeAdapter } from '../forges/registry.ts';
 import { appendCachedRepo } from '../repos/cache.ts';
 import { parseSlug } from '../slug/parse.ts';
@@ -23,12 +24,12 @@ export const cloneCommand = defineCommand({
     },
     ssh: {
       type: 'boolean',
-      description: 'Force the SSH URL form (git-type forges only)',
+      description: 'Clone over SSH, overriding the configured protocol',
       default: false
     },
     https: {
       type: 'boolean',
-      description: 'Force the HTTPS URL form (git-type forges only)',
+      description: 'Clone over HTTPS, overriding the configured protocol',
       default: false
     },
     config: {
@@ -53,16 +54,10 @@ export const cloneCommand = defineCommand({
       configDir
     });
 
-    let protocol: GitProtocol | undefined;
-    if (args.ssh) protocol = 'ssh';
-    else if (args.https) protocol = 'https';
-
-    if (protocol && resolved.forge.type !== 'git') {
-      consola.warn(
-        `--${protocol} is ignored for type "${resolved.forge.type}" — the adapter selects the URL itself.`
-      );
-      protocol = undefined;
-    }
+    let flag: GitProtocol | undefined;
+    if (args.ssh) flag = 'ssh';
+    else if (args.https) flag = 'https';
+    const protocol = resolveCloneProtocol(flag, resolved.forge, loaded.config);
 
     if (existsSync(resolved.localPath)) {
       consola.info(`Already cloned at ${resolved.localPath}`);

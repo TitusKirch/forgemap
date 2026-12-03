@@ -170,6 +170,7 @@ export async function loadForgeMapConfig(
         ? config.forges
         : DEFAULT_CONFIG.forges
   };
+  if (config.protocol) merged.protocol = config.protocol;
 
   // When nothing was discovered, c12 still echoes back the fallback base name
   // ("forgemap.config") as `configFile` — a path that does not exist. Treat that

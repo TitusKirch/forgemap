@@ -10,6 +10,7 @@ import {
   isForgeType,
   isGitProtocol,
   setDefaultForge,
+  supportsProtocol,
   validateForgeKey
 } from '../../config/forges.ts';
 import { loadForgeMapConfig } from '../../config/load.ts';
@@ -51,7 +52,7 @@ export const forgeAddCommand = defineCommand({
     },
     protocol: {
       type: 'string',
-      description: `Clone protocol for type=git (${GIT_PROTOCOLS.join(', ')})`
+      description: `Clone protocol for type=git, github or gitlab (${GIT_PROTOCOLS.join(', ')})`
     },
     default: {
       type: 'boolean',
@@ -120,15 +121,18 @@ export const forgeAddCommand = defineCommand({
     }
     if (!dir) return fail('Missing directory. Pass --dir.');
 
-    // ---- protocol (git only) ----
+    // ---- protocol ----
+    // Every adapter honours `--protocol`; only `git` is prompted, since an
+    // unset protocol on `github` / `gitlab` is the meaningful "leave it to
+    // gh / glab" default a prompt would force a choice over.
     let protocol: GitProtocol | undefined;
-    if (type === 'git') {
+    if (supportsProtocol(type)) {
       if (typeof args.protocol === 'string') {
         if (!isGitProtocol(args.protocol)) {
           return fail(invalidProtocol(args.protocol));
         }
         protocol = args.protocol;
-      } else if (tty) {
+      } else if (tty && type === 'git') {
         const answer = await promptSelect('Clone protocol:', GIT_PROTOCOLS);
         if (answer !== null && isGitProtocol(answer)) protocol = answer;
       }

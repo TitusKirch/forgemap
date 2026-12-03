@@ -77,11 +77,39 @@ describe('forge edit', () => {
     expect(written).toContain("protocol: 'https'");
   });
 
-  it('drops protocol when the type is no longer git', async () => {
+  it('keeps protocol when the type changes from git to github', async () => {
     await writeFile(config, CONFIG);
     await runCli(forgeEditCommand, ['work', '--type', 'github', '--yes']);
     const written = await readFile(config, 'utf8');
+    expect(written).toContain("protocol: 'https'");
+  });
+
+  it('drops protocol when the type has no adapter', async () => {
+    await writeFile(config, CONFIG);
+    await runCli(forgeEditCommand, ['work', '--type', 'gitea', '--yes']);
+    const written = await readFile(config, 'utf8');
     expect(written).not.toContain('protocol');
+  });
+
+  it('sets an explicit ssh protocol on a github forge', async () => {
+    await writeFile(config, CONFIG);
+    await runCli(forgeEditCommand, ['github', '--protocol', 'ssh', '--yes']);
+    const written = await readFile(config, 'utf8');
+    expect(written).toMatch(/github: \{[^}]*protocol: 'ssh'/);
+  });
+
+  it('prints the protocol of a github forge for manual application', async () => {
+    await writeFile(config, 'export const notDefault = 1;\n');
+    const log = vi.spyOn(consola, 'log').mockImplementation(() => {});
+    const res = await runCli(forgeEditCommand, [
+      'github',
+      '--protocol',
+      'ssh',
+      '--yes'
+    ]);
+    expect(res.exit).toBe(1);
+    const printed = log.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(printed).toContain("protocol: 'ssh'");
   });
 
   it('errors when nothing would change (non-interactive)', async () => {

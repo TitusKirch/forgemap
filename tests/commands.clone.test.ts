@@ -95,9 +95,116 @@ describe('cloneCommand', () => {
     expect(cloneMock.mock.calls[0]![0].protocol).toBe('https');
   });
 
-  it('warn-ignores --ssh on a github forge', async () => {
+  it('passes --ssh through to the adapter for a github forge', async () => {
     await runClone(dir, 'foo/bar', { ssh: true });
     expect(cloneMock).toHaveBeenCalledOnce();
+    expect(cloneMock.mock.calls[0]![0].protocol).toBe('ssh');
+  });
+
+  it('leaves the protocol unset when neither flag nor config sets it', async () => {
+    await runClone(dir, 'foo/bar');
+    await runClone(dir, 'work:team/api');
     expect(cloneMock.mock.calls[0]![0].protocol).toBeUndefined();
+    expect(cloneMock.mock.calls[1]![0].protocol).toBeUndefined();
+  });
+});
+
+describe('cloneCommand protocol precedence', () => {
+  let dir: string;
+
+  async function withConfig(body: string): Promise<void> {
+    await writeFile(join(dir, 'forgemap.config.ts'), body, 'utf8');
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'forgemap-clone-protocol-'));
+    cloneMock.mockReset();
+    cloneMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('applies the top-level protocol to every forge type', async () => {
+    await withConfig(`export default {
+  root: '.',
+  defaultForge: 'github',
+  protocol: 'ssh',
+  forges: {
+    github: { type: 'github', host: 'github.com', dir: 'gh' },
+    lab: { type: 'gitlab', host: 'gitlab.acme.com', dir: 'lab' },
+    plain: { type: 'git', host: 'git.example.com', dir: 'plain' }
+  }
+};
+`);
+    await runClone(dir, 'foo/bar');
+    await runClone(dir, 'lab:group/sub/api');
+    await runClone(dir, 'plain:team/api');
+    expect(cloneMock.mock.calls.map((c) => c[0].protocol)).toEqual([
+      'ssh',
+      'ssh',
+      'ssh'
+    ]);
+  });
+
+  it('clones a pasted HTTPS link over the configured SSH protocol', async () => {
+    await withConfig(`export default {
+  root: '.',
+  defaultForge: 'github',
+  protocol: 'ssh',
+  forges: { github: { type: 'github', host: 'github.com', dir: 'gh' } }
+};
+`);
+    await runClone(dir, 'https://github.com/foo/bar');
+    expect(cloneMock).toHaveBeenCalledOnce();
+    expect(cloneMock.mock.calls[0]![0]).toMatchObject({
+      owner: 'foo',
+      repo: 'bar',
+      protocol: 'ssh'
+    });
+  });
+
+  it('clones a pasted SSH link over the configured HTTPS protocol', async () => {
+    await withConfig(`export default {
+  root: '.',
+  defaultForge: 'github',
+  protocol: 'https',
+  forges: { github: { type: 'github', host: 'github.com', dir: 'gh' } }
+};
+`);
+    await runClone(dir, 'git@github.com:foo/bar.git');
+    expect(cloneMock.mock.calls[0]![0].protocol).toBe('https');
+  });
+
+  it('lets a per-forge protocol override the top-level one', async () => {
+    await withConfig(`export default {
+  root: '.',
+  defaultForge: 'github',
+  protocol: 'https',
+  forges: {
+    github: { type: 'github', host: 'github.com', dir: 'gh', protocol: 'ssh' },
+    lab: { type: 'gitlab', host: 'gitlab.acme.com', dir: 'lab' }
+  }
+};
+`);
+    await runClone(dir, 'foo/bar');
+    await runClone(dir, 'lab:group/api');
+    expect(cloneMock.mock.calls[0]![0].protocol).toBe('ssh');
+    expect(cloneMock.mock.calls[1]![0].protocol).toBe('https');
+  });
+
+  it('lets a flag override both config levels', async () => {
+    await withConfig(`export default {
+  root: '.',
+  defaultForge: 'lab',
+  protocol: 'ssh',
+  forges: {
+    lab: { type: 'gitlab', host: 'gitlab.acme.com', dir: 'lab', protocol: 'ssh' }
+  }
+};
+`);
+    await runClone(dir, 'group/api', { https: true });
+    expect(cloneMock.mock.calls[0]![0].protocol).toBe('https');
   });
 });

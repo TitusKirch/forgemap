@@ -1,9 +1,4 @@
-import type {
-  ForgeConfig,
-  ForgeType,
-  GitForgeConfig,
-  GitProtocol
-} from './schema.ts';
+import type { ForgeConfig, ForgeType, GitProtocol } from './schema.ts';
 
 /** Every forge `type` the config schema accepts, in prompt/display order. */
 export const FORGE_TYPES: readonly ForgeType[] = [
@@ -23,15 +18,28 @@ export const DEFAULT_HOSTS: Partial<Record<ForgeType, string>> = {
   codeberg: 'codeberg.org'
 };
 
-/** Git clone protocols, in prompt order (`ssh` is the schema default). */
+/** Git clone protocols, in prompt order (`ssh` is the `git` adapter's default). */
 export const GIT_PROTOCOLS: readonly GitProtocol[] = ['ssh', 'https'];
+
+/** Forge types whose adapter honours a clone `protocol`. `gitea` / `codeberg`
+ *  have no adapter, so a protocol on them would be dead config. */
+export const PROTOCOL_FORGE_TYPES: readonly ForgeType[] = [
+  'github',
+  'gitlab',
+  'git'
+];
+
+/** Whether a forge of `type` can carry a clone `protocol`. */
+export function supportsProtocol(type: ForgeType): boolean {
+  return PROTOCOL_FORGE_TYPES.includes(type);
+}
 
 export interface ForgeInput {
   type: ForgeType;
   host: string;
   dir: string;
-  /** Only meaningful for `type: 'git'`. `ssh` is the schema default and is
-   *  dropped from the written config to keep it minimal — see {@link buildForge}. */
+  /** Kept as given, `ssh` included — an explicit `ssh` overrides a top-level
+   *  `https`. Dropped for types without an adapter, see {@link buildForge}. */
   protocol?: GitProtocol;
 }
 
@@ -72,22 +80,21 @@ export function isGitProtocol(value: string): value is GitProtocol {
   return (GIT_PROTOCOLS as readonly string[]).includes(value);
 }
 
-/** Build a `ForgeConfig` from collected input, keeping `protocol` only when it
- *  is the non-default (`https`) git protocol. */
+/** Build a `ForgeConfig` from collected input, keeping `protocol` whenever the
+ *  forge type supports one. */
 export function buildForge(input: ForgeInput): ForgeConfig {
-  if (input.type === 'git') {
-    const forge: GitForgeConfig = {
-      type: 'git',
-      host: input.host,
-      dir: input.dir
-    };
-    if (input.protocol === 'https') forge.protocol = 'https';
-    return forge;
-  }
-  // The non-git members are each just `BaseForgeConfig` with a fixed `type`; a
+  // Every member of the union is `BaseForgeConfig` with a fixed `type`; a
   // union-typed `type` field can't be expressed as an object literal, so assert
-  // the shape (the `type` value is already narrowed to a non-git literal here).
-  return { type: input.type, host: input.host, dir: input.dir } as ForgeConfig;
+  // the shape.
+  const forge = {
+    type: input.type,
+    host: input.host,
+    dir: input.dir
+  } as ForgeConfig;
+  if (input.protocol && supportsProtocol(input.type)) {
+    forge.protocol = input.protocol;
+  }
+  return forge;
 }
 
 export function addForge(
@@ -116,7 +123,7 @@ export interface ForgePatch {
 }
 
 /** Apply a partial change to an existing forge in place. Clears `protocol`
- *  whenever the resulting type is not `git`, since it is meaningless there. */
+ *  whenever the resulting type has no adapter, since it is meaningless there. */
 export function editForge(
   config: EditableConfig,
   key: string,
@@ -127,7 +134,7 @@ export function editForge(
   if (patch.type !== undefined) forge.type = patch.type;
   if (patch.host !== undefined) forge.host = patch.host;
   if (patch.dir !== undefined) forge.dir = patch.dir;
-  if (forge.type !== 'git') {
+  if (!supportsProtocol(forge.type)) {
     delete forge.protocol;
   } else if (patch.protocol === null) {
     delete forge.protocol;

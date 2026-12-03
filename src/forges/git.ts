@@ -1,9 +1,6 @@
-import type {
-  ForgeConfig,
-  GitForgeConfig,
-  GitProtocol
-} from '../config/schema.ts';
+import type { ForgeConfig, GitProtocol } from '../config/schema.ts';
 import { execCapture, execInherit, hasCommand } from '../utils/exec.ts';
+import { buildCloneUrl as urlFor } from './protocol.ts';
 import type {
   CloneOptions,
   ForgeAdapter,
@@ -21,12 +18,8 @@ interface UrlParts {
 const REMOTE_TIMEOUT_MS = 10_000;
 
 function buildCloneUrl(opts: UrlParts): string {
-  const forge = opts.forge as GitForgeConfig;
-  const protocol = opts.protocol ?? forge.protocol ?? 'ssh';
-  if (protocol === 'https') {
-    return `https://${forge.host}/${opts.owner}/${opts.repo}.git`;
-  }
-  return `git@${forge.host}:${opts.owner}/${opts.repo}.git`;
+  const protocol = opts.protocol ?? opts.forge.protocol ?? 'ssh';
+  return urlFor(opts.forge.host, opts.owner, opts.repo, protocol);
 }
 
 export const gitAdapter: ForgeAdapter = {
