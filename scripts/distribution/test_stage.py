@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 from threading import Thread
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,7 +39,9 @@ class SignedStage(unittest.TestCase):
             path = self.root / name
             current = (ROOT / "minisign.pub").read_text().splitlines()[1]
             path.write_text(path.read_text().replace(current, pubkey))
-        self.version = json.loads((self.root / "package.json").read_text())["version"]
+        # Model a release-please checkout in scratch. The host fixture binary was built from this crate.
+        self.version = tomllib.loads((self.root / "Cargo.toml").read_text())["package"]["version"]
+        self.write_release_metadata(self.version, self.version)
         self.tag = "v" + self.version
         native = os.environ.get("FORGEMAP_FIXTURE_BINARY")
         stub = f'#!/bin/sh\necho forgemap {self.version}\n'.encode()
@@ -59,8 +62,35 @@ class SignedStage(unittest.TestCase):
         self.run_stage("prepare")
         self.run_stage("sign", self.key)
 
-    def run_stage(self, action, *extra, ok=True):
-        result = subprocess.run([sys.executable, self.script, action, self.tag, self.stage, *extra],
+    def write_release_metadata(self, npm, manifest):
+        path = self.root / "package.json"
+        package = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(package, version=npm)))
+        (self.root / ".release-please-manifest.json").write_text(json.dumps({".": manifest}))
+
+    def test_preflight_from_development_through_first_native_tag(self):
+        cargo = self.root / "Cargo.toml"
+        original = cargo.read_text()
+        def crate(version):
+            cargo.write_text(original.replace(f'version = "{self.version}"', f'version = "{version}"', 1))
+
+        crate("0.14.0")
+        self.write_release_metadata("0.12.0", "0.12.0")
+        self.assertIn("crate version", self.run_stage("preflight", tag="v0.12.0", ok=False).stderr)
+        self.assertIn("npm version", self.run_stage("preflight", tag="v0.14.0", ok=False).stderr)
+
+        self.write_release_metadata("0.14.0", "0.14.0")  # Promotion keeps the last TypeScript release.
+        tag = "v0.15.0"
+        self.assertIn("crate version", self.run_stage("preflight", tag=tag, ok=False).stderr)
+        crate("0.15.0")
+        self.assertIn("npm version", self.run_stage("preflight", tag=tag, ok=False).stderr)
+        self.write_release_metadata("0.15.0", "0.14.0")
+        self.assertIn("manifest version", self.run_stage("preflight", tag=tag, ok=False).stderr)
+        self.write_release_metadata("0.15.0", "0.15.0")
+        self.run_stage("preflight", tag=tag)
+
+    def run_stage(self, action, *extra, tag=None, ok=True):
+        result = subprocess.run([sys.executable, self.script, action, tag or self.tag, self.stage, *extra],
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result
@@ -148,10 +178,15 @@ class SignedStage(unittest.TestCase):
             manifest = json.load(wrapper.extractfile("package/package.json"))
             self.assertNotIn("exports", manifest)
             self.assertEqual(manifest["name"], "forgemap")
+            self.assertEqual(manifest["version"], self.version)
             self.assertEqual(manifest["optionalDependencies"], {
                 f"@kirchdev/forgemap-{os_name}-{arch}": self.version
                 for os_name in ("linux", "darwin") for arch in ("x64", "arm64")
             })
+        for name in manifest["optionalDependencies"]:
+            with tarfile.open(self.stage / f"{name.split('/')[1]}-{self.version}.tgz") as platform:
+                package = json.load(platform.extractfile("package/package.json"))
+                self.assertEqual((package["name"], package["version"]), (name, self.version))
         (self.stage / f"forgemap-{self.host_platform}-{self.version}.tgz").write_bytes(b"other")
         self.run_stage("verify", ok=False)
 

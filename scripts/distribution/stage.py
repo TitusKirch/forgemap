@@ -28,6 +28,8 @@ def release_version(tag):
         raise ValueError(f"{tag} does not match the crate version")
     if json.loads((ROOT / "package.json").read_text())["version"] != version:
         raise ValueError("npm version differs from the crate")
+    if json.loads((ROOT / ".release-please-manifest.json").read_text())["."] != version:
+        raise ValueError("release-please manifest version differs from the crate")
     key = (ROOT / "minisign.pub").read_text().splitlines()[1]
     if "PLACEHOLDER" in key or len(base64.b64decode(key, validate=True)) != 42:
         raise ValueError("configure the release public key first")

@@ -48,8 +48,13 @@ class Distribution(unittest.TestCase):
     def test_release_versions_and_binstall(self):
         manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
         version = manifest["version"]
-        self.assertEqual(json.loads((ROOT / "package.json").read_text())["version"], version)
-        self.assertEqual(json.loads((ROOT / ".release-please-manifest.json").read_text())["."], version)
+        lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
+        self.assertEqual([p["version"] for p in lock["package"] if p["name"] == "forgemap"], [version])
+        npm = json.loads((ROOT / "package.json").read_text())["version"]
+        self.assertEqual(json.loads((ROOT / ".release-please-manifest.json").read_text())["."], npm)
+        if npm != version:
+            # Only the initial dev checkout has this split. Tagged staging requires full agreement.
+            self.assertEqual((npm, version), ("0.12.0", "0.14.0"))
         installer = manifest["metadata"]["binstall"]
         self.assertIn("quick-install", installer["disabled-strategies"])
         self.assertEqual(installer["signing"]["pubkey"], (ROOT / "minisign.pub").read_text().splitlines()[1])
