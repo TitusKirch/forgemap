@@ -40,7 +40,7 @@ def create(base):
     config = base / "forgemap.config.json"
     config.write_text(json.dumps({"root": str(root), "forges": forges, "defaultForge": "github"}))
     rows = []
-    features = ["old-name", "worktrees", "prunable", "Case", "case", "dirty", "unpushed", "stashed", "locked", "detached", "nested-dirty", "gone", "unreachable"]
+    features = ["old-name", "worktrees", "prunable", "Case", "case", "dirty", "unpushed", "stashed", "locked", "detached", "nested-dirty", "gone", "unreachable", "offline"]
     for i in range(199):
         alias = "github" if i < 68 else "lab" if i < 140 else "local"
         forge = forges[alias]
@@ -56,10 +56,14 @@ def create(base):
             git(path, "worktree", "add", "-q", "--detach", linked)
             git(path, "worktree", "add", "-q", "--detach", base / "external")
             rows.append([alias, "tools/linked"])
-        elif name == "locked":
-            checkout = base / "locked-checkout"
+        elif name in {"locked", "offline"}:
+            checkout = base / f"{name}-checkout"
             git(path, "worktree", "add", "-q", "--detach", checkout)
-            git(path, "worktree", "lock", checkout)
+            if name == "offline":
+                git(path, "worktree", "lock", "--reason", "on an unmounted drive", checkout)
+                shutil.rmtree(checkout)
+            else:
+                git(path, "worktree", "lock", checkout)
         elif name == "detached":
             checkout = base / "detached-checkout"
             git(path, "worktree", "add", "-q", "--detach", checkout)

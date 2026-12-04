@@ -13,7 +13,7 @@ sh scripts/parity/build.sh "$PWD" "$build"
 python3 scripts/parity/compare.py --ts "$build/ts/dist/bin/forgemap.mjs" --rust "$build/target/release/forgemap"
 ```
 
-The CI job **Rust and v0.14.0 fixture parity** runs this comparison and records the output in the job summary. The fixture creates its own Git history, home, forge command stubs, old scan cache, Claude project, Codex transcripts and SQLite database. It includes 200 checkouts across GitHub, GitLab subgroups and a plain Git host. It also contains case-only clashes, a plain directory, nested markers, linked and external checkouts, and dirty, locked, unpushed, stashed and prunable states. The applied move checks the synthetic filesystem and agent records after both dry runs.
+The CI job **Rust and v0.14.0 fixture parity** runs this comparison and records the output in the job summary. The fixture creates its own Git history, home, forge command stubs, old scan cache, Claude project, Codex transcripts and SQLite database. It includes 200 checkouts across GitHub, GitLab subgroups and a plain Git host. It also contains case-only clashes, a plain directory, nested markers, linked and external checkouts, and dirty, locked, unpushed, stashed and prunable states. One locked external checkout is removed to simulate an unmounted drive. Both CLIs refuse its deletion with the unlock instruction and keep its repository during cleanup while reporting other eligible repositories. The applied move checks the synthetic filesystem and agent records after both dry runs.
 
 ## Measured output
 

@@ -161,7 +161,7 @@ class Comparison:
                 for r in result:
                     assert b"1 session transcript(s)" in r.out and b"1 thread(s)" in r.out and b"claude" in r.out
         # The three approved worktree wording changes are checked separately from unchanged output.
-        ordinary=["delete","github:tools/project-013","--dry-run"] if synthetic else None
+        ordinary=["delete","github:tools/project-014","--dry-run"] if synthetic else None
         if ordinary:
             self.check("delete clean dry run",ordinary,extract=plan_output)
         if synthetic:
@@ -212,10 +212,13 @@ class Comparison:
         print("\nApplied fixture move verified in Git, Claude project state, and Codex TOML, JSONL and SQLite.")
 
     def worktree_cases(self):
+        path = os.fsencode(self.cwd / "offline-checkout")
+        locked = b"locked external worktree: " + path + b". Unlock with git worktree unlock before removing it"
         for repo,extra,code,needle in [
                 ("worktrees",[],1,b"external worktree"),("worktrees",["--include-worktrees"],0,b"external worktree"),
                 ("prunable",["--include-worktrees"],1,b"git worktree prune"),("linked",[],0,b""),
                 ("locked",["--include-worktrees"],1,b"git worktree unlock"),
+                ("offline",["--include-worktrees"],1,b"git worktree unlock"),
                 ("detached",["--include-worktrees"],1,b"unpushed"),
                 ("nested-dirty",[],1,b"uncommitted"),("gone",["--yes"],1,b"remote"),
                 ("unreachable",["--include-dirty","--include-unpushed","--include-stashed","--include-worktrees"],1,b"unreachable"),
@@ -223,9 +226,17 @@ class Comparison:
             result=self.check("delete "+repo+" "+" ".join(extra),["delete","github:tools/"+repo,"--dry-run",*extra],code,delete_plan)
             assert needle in result[1].out+result[1].err
             assert b"permanently lost" not in result[1].out+result[1].err
+            if repo=="offline":
+                for r in result:
+                    assert b"Refusing to delete " + "— ".encode() + locked in r.out + r.err
             if repo=="prunable":
                 assert (result[1].out+result[1].err).count(b"git worktree prune")==1
-        result=self.check("cleanup dry run",["cleanup","--dry-run"],extract=cleanup_plan)
+        result=self.check("cleanup dry run",["cleanup","--dry-run","--no-cache"],extract=cleanup_plan)
+        for r in result:
+            offline = next(line for line in r.out.splitlines() if b"github:tools/offline " in line)
+            assert locked in offline and b"cannot inspect worktree " + path in offline
+            eligible = r.out.split(b"idle repo(s) kept")[0]
+            assert b"github:tools/project-014 " in eligible and b"github:tools/offline " not in eligible
         assert b"git worktree prune" in result[1].out
         assert b"eligible for cleanup" in result[1].out
 
