@@ -1,12 +1,4 @@
-import {
-  link,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  unlink,
-  writeFile
-} from 'node:fs/promises';
+import { link, mkdtemp, open, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { defineCommand } from 'citty';
@@ -31,14 +23,16 @@ async function migrate(
   let published = false;
   let backedUp = false;
   try {
-    const original = await readFile(source);
+    await using originalFile = await open(source, 'r');
+    const original = await originalFile.readFile();
     await writeFile(staged, renderConfig(loaded.config, format), {
-      mode: (await stat(source)).mode & 0o777
+      mode: (await originalFile.stat()).mode & 0o777
     });
     const checked = await loadForgeMapConfig({ configFile: staged });
     if (!isDeepStrictEqual(checked.config, loaded.config))
       throw new Error('Converted config loads with different values.');
-    if (!original.equals(await readFile(source)))
+    await using currentFile = await open(source, 'r');
+    if (!original.equals(await currentFile.readFile()))
       throw new Error('The original config changed during migration.');
     // link fails if another writer already owns either destination.
     await link(staged, target);
