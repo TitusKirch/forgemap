@@ -1,0 +1,59 @@
+"""Offline checks for the public distribution interfaces."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Distribution(unittest.TestCase):
+    def test_npm_launch_checks_identity_and_forwards_arguments(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            script = root / "bin/forgemap.mjs"
+            script.parent.mkdir()
+            shutil.copyfile(ROOT / "npm/forgemap.mjs", script)
+            (root / "package.json").write_text('{"name":"forgemap","version":"0.15.0"}')
+            def launch():
+                return subprocess.run(["node", script, "two words"], capture_output=True, text=True)
+            self.assertIn("install.sh", launch().stderr)
+            platform = subprocess.check_output(["node", "-p", "process.platform+'-'+process.arch"], text=True).strip()
+            name = "@kirchdev/forgemap-" + platform
+            package = root / "node_modules" / name
+            (package / "bin").mkdir(parents=True)
+            binary = package / "bin/forgemap"
+            binary.write_text('#!/bin/sh\nprintf "%s" "$1"\nexit 31\n')
+            binary.chmod(0o755)
+            for identity, version in [(name, "0.14.0"), ("another", "0.15.0"), (name, "0.15.0")]:
+                (package / "package.json").write_text(json.dumps({"name": identity, "version": version}))
+                result = launch()
+                if (identity, version) == (name, "0.15.0"):
+                    self.assertEqual((result.returncode, result.stdout), (31, "two words"))
+                else:
+                    self.assertEqual(result.stdout, "")
+                    self.assertNotEqual(result.returncode, 0)
+
+    def test_placeholder_stops_installer(self):
+        source = (ROOT / "install.sh").read_text()
+        key = (ROOT / "minisign.pub").read_text().splitlines()[1]
+        result = subprocess.run(["sh", "-s"], input=source.replace(key, "PLACEHOLDER"),
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release public key", result.stderr)
+
+    def test_release_versions_and_binstall(self):
+        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
+        version = manifest["version"]
+        self.assertEqual(json.loads((ROOT / "package.json").read_text())["version"], version)
+        self.assertEqual(json.loads((ROOT / ".release-please-manifest.json").read_text())["."], version)
+        installer = manifest["metadata"]["binstall"]
+        self.assertIn("quick-install", installer["disabled-strategies"])
+        self.assertEqual(installer["signing"]["pubkey"], (ROOT / "minisign.pub").read_text().splitlines()[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

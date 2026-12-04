@@ -38,6 +38,8 @@ That's it. Every repo lands at a predictable `<root>/<forge.dir>/<namespace…>/
 
 ## 📦 Install & run
 
+The first native Rust minor keeps the `forgemap` npm package and adds signed standalone binaries, `cargo binstall`, and crates.io. The installation guide describes the supported platforms, verification steps, and migration from TypeScript configuration. These channels open after the maintainer’s release rehearsal. [Native distribution](docs/distribution.md#installation)
+
 > [!IMPORTANT]
 > Needs **Node 24+** and **`git`** on `PATH`. [`gh`](https://cli.github.com/) (GitHub CLI) is only required when a `type: 'github'` forge is configured, and [`glab`](https://gitlab.com/gitlab-org/cli) (GitLab CLI) when a `type: 'gitlab'` one is — run `forgemap validate` for an exact rundown of what your config needs.
 

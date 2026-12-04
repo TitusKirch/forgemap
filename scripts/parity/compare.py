@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 from fixture import create
 
@@ -99,7 +100,11 @@ class Comparison:
                 assert info.pop("node").startswith("v")
                 assert (Path(info["build"].pop("packageRoot")) / "package.json").is_file()
                 assert info["build"].pop("reason")
-            assert info["version"] == "0.14.0"
+            if side == 0:
+                assert info.pop("version") == "0.14.0"
+            else:
+                manifest = Path(__file__).resolve().parents[2] / "Cargo.toml"
+                assert info.pop("version") == tomllib.loads(manifest.read_text())["package"]["version"]
             return (json.dumps(info, indent=2, ensure_ascii=False) + "\n").encode()
         return json.loads(self.check("info --json (native paths checked)", ["info", "--json"], extract=comparable)[0].out)
 

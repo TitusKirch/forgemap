@@ -93,3 +93,6 @@ $RECYCLE.BIN/
 # endregion
 
 bench/results.json
+
+/target/
+__pycache__/

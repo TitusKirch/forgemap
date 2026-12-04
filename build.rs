@@ -10,7 +10,7 @@ fn git(args: &[&str]) -> Option<String> {
 
 fn version(base: &str) -> Option<String> {
     let root = git(&["rev-parse", "--show-toplevel"])?;
-    if Path::new(&root).join("rust") != std::env::current_dir().ok()? {
+    if Path::new(&root) != std::env::current_dir().ok()? {
         return None;
     }
     for file in ["HEAD", "packed-refs", "refs/tags"] {

@@ -1,0 +1,41 @@
+[package]
+name = "forgemap"
+version = "0.14.0"
+edition = "2024"
+description = "Manage local repositories grouped by forge and namespace"
+repository = "https://github.com/TitusKirch/forgemap"
+include = [
+  "/src/*.rs",
+  "/shell/*",
+  "/build.rs",
+  "/Cargo.lock",
+  "/README.md",
+  "/LICENSE",
+  "/minisign.pub"
+]
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dialoguer = "0.12"
+indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
+nucleo-matcher = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+rusqlite = { version = "0.39", features = ["bundled"] }
+url = "2"
+yaml-edit = "0.2"
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
+pkg-fmt = "tgz"
+bin-dir = "{ bin }{ binary-ext }"
+disabled-strategies = ["quick-install"]
+
+[package.metadata.binstall.signing]
+algorithm = "minisign"
+pubkey = "PLACEHOLDER_FORGEMAP_MINISIGN_PUBLIC_KEY"

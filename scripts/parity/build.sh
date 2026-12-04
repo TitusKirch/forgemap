@@ -8,7 +8,7 @@ test "$(git -C "$source_dir" rev-parse 'v0.14.0^{commit}')" = "$baseline"
 mkdir -p "$build_dir/ts" "$build_dir/rust"
 git -C "$source_dir" archive "$baseline" --output="$build_dir/release.tar"
 tar -xf "$build_dir/release.tar" -C "$build_dir/ts"
-tar -C "$source_dir/rust" --exclude=target -cf "$build_dir/native.tar" .
+tar -C "$source_dir" -cf "$build_dir/native.tar" Cargo.toml Cargo.lock rust-toolchain.toml build.rs src shell tests minisign.pub LICENSE README.md
 tar -C "$build_dir/rust" -xf "$build_dir/native.tar"
 (
     cd "$build_dir/ts"

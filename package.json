@@ -1,7 +1,8 @@
 {
   "$schema": "https://www.schemastore.org/package.json",
   "name": "forgemap",
-  "version": "0.12.0",
+  "version": "0.14.0",
+  "private": true,
   "description": "CLI that manages a local repo layout grouped by git server, organization and repository name.",
   "keywords": [
     "cli",
@@ -26,24 +27,7 @@
   "bin": {
     "forgemap": "./dist/bin/forgemap.mjs"
   },
-  "files": [
-    "dist"
-  ],
   "type": "module",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs"
-    },
-    "./config": {
-      "types": "./dist/config/define.d.ts",
-      "import": "./dist/config/define.mjs"
-    }
-  },
-  "publishConfig": {
-    "access": "public",
-    "provenance": true
-  },
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch",
@@ -60,8 +44,7 @@
     "check:fix": "pnpm lint:fix && pnpm format:fix",
     "taze": "taze",
     "taze:w": "taze -w",
-    "prepare": "husky",
-    "prepublishOnly": "pnpm build"
+    "prepare": "husky"
   },
   "dependencies": {
     "c12": "^3.3.4",
