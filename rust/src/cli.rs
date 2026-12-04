@@ -1,0 +1,325 @@
+use clap::{Arg, ArgAction, Command, value_parser};
+use std::path::PathBuf;
+fn option(name: &'static str, help: &'static str) -> Arg {
+    Arg::new(name).long(name).help(help)
+}
+fn flag(name: &'static str, help: &'static str) -> Arg {
+    option(name, help).action(ArgAction::SetTrue)
+}
+pub fn command() -> Command {
+    Command::new("forgemap")
+        .about("Manage a local repository layout")
+        .version(env!("FORGEMAP_VERSION"))
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(cd())
+        .subcommand(cleanup())
+        .subcommand(clone())
+        .subcommand(completion())
+        .subcommand(delete())
+        .subcommand(import())
+        .subcommand(info())
+        .subcommand(list())
+        .subcommand(move_command())
+        .subcommand(open())
+        .subcommand(path())
+        .subcommand(pick())
+        .subcommand(self_update())
+        .subcommand(shell_init())
+        .subcommand(status())
+        .subcommand(sync())
+        .subcommand(validate())
+        .subcommand(config())
+        .subcommand(forge())
+}
+
+fn forge() -> Command {
+    Command::new("forge")
+        .subcommand_required(true)
+        .subcommand(forge_add())
+        .subcommand(forge_edit())
+        .subcommand(forge_remove())
+}
+
+fn forge_remove() -> Command {
+    Command::new("remove")
+        .about("Remove a forge from the config")
+        .arg(Arg::new("key").help("Forge key to remove"))
+        .arg(option(
+            "default",
+            "When removing the default forge, reassign the default to this",
+        ))
+        .arg(
+            option("config", "Path to the forgemap config file to modify")
+                .value_parser(value_parser!(PathBuf)),
+        )
+        .arg(flag("yes", "Skip the confirmation prompt"))
+}
+
+fn forge_edit() -> Command {
+    Command::new("edit")
+        .about("Edit an existing forge (prompts for fields when none are passed)")
+        .arg(Arg::new("key").help("Forge key to edit"))
+        .arg(option("type", "type"))
+        .arg(option("host", "New host"))
+        .arg(option("dir", "New directory under root"))
+        .arg(option("protocol", "protocol"))
+        .arg(
+            option("config", "Path to the forgemap config file to modify")
+                .value_parser(value_parser!(PathBuf)),
+        )
+        .arg(flag("yes", "Skip the confirmation prompt"))
+}
+
+fn forge_add() -> Command {
+    Command::new("add")
+        .about("Add a forge to the config (prompts for anything not passed)")
+        .arg(Arg::new("key").help("Forge key, e.g. github or work"))
+        .arg(option("type", "type"))
+        .arg(option("host", "Forge host, e.g. github.com"))
+        .arg(option("dir", "Directory under root, e.g. comGithub"))
+        .arg(option("protocol", "protocol"))
+        .arg(flag("default", "Set this forge as the default"))
+        .arg(
+            option("config", "Path to the forgemap config file to modify")
+                .value_parser(value_parser!(PathBuf)),
+        )
+        .arg(flag("yes", "Skip the confirmation prompt"))
+}
+
+fn config() -> Command {
+    Command::new("config")
+        .subcommand_required(true)
+        .subcommand(config_init())
+        .subcommand(config_migrate())
+        .subcommand(config_show())
+}
+
+fn config_show() -> Command {
+    Command::new("show")
+        .about("Print the resolved forgemap config and its source path")
+        .arg(
+            option(
+                "config",
+                "Path to the forgemap config (overrides walk-up discovery)",
+            )
+            .value_parser(value_parser!(PathBuf)),
+        )
+}
+
+fn config_migrate() -> Command {
+    Command::new("migrate")
+        .about("Convert an existing TS or JS config and keep the original as a .bak file")
+        .arg(option("config", "Path to the config to migrate").value_parser(value_parser!(PathBuf)))
+        .arg(option("format", "Output format (yaml or json)"))
+}
+
+fn config_init() -> Command {
+    Command::new("init")
+        .about("Create a forgemap.config.yaml in the current (or given) directory")
+        .arg(
+            option("out", "Directory to write forgemap.config.yaml into")
+                .value_parser(value_parser!(PathBuf)),
+        )
+        .arg(flag(
+            "force",
+            "Overwrite if forgemap.config.yaml already exists",
+        ))
+}
+
+fn validate() -> Command {
+    Command::new("validate")
+        .about("Preflight: check the config schema, required CLI tools, and root directory")
+        .arg(flag("json", "Emit a machine-readable JSON report"))
+        .arg(
+            option(
+                "config",
+                "Path to the forgemap config (overrides walk-up discovery)",
+            )
+            .value_parser(value_parser!(PathBuf)),
+        )
+}
+
+fn sync() -> Command {
+    Command::new("sync")
+        .about("Run git fetch (or --pull) across every cloned repo, in parallel")
+        .arg(flag(
+            "pull",
+            "Pull --ff-only instead of fetch. Dirty working trees are skipped.",
+        ))
+        .arg(option(
+            "concurrency",
+            "Number of parallel workers (default: 4)",
+        ))
+        .arg(flag(
+            "sequential",
+            "Run one repo at a time (overrides --concurrency)",
+        ))
+        .arg(option("forge", "Restrict to a single forge alias"))
+        .arg(option("filter", "filter").action(ArgAction::Append))
+        .arg(option("query", "Fuzzy filter against <owner>/<repo>"))
+        .arg(flag("cache", "Use the scanned-repos cache"))
+        .arg(flag("no-cache", "Disable cache").conflicts_with("cache"))
+        .arg(
+            option(
+                "config",
+                "Path to the forgemap config (overrides walk-up discovery)",
+            )
+            .value_parser(value_parser!(PathBuf)),
+        )
+}
+
+fn status() -> Command {
+    Command::new("status")
+        .about("Show branch, dirty, ahead/behind, and last commit per repo")
+        .arg(option("format", "Output format: pretty (default) or json"))
+        .arg(option("forge", "Restrict to a single forge alias"))
+        .arg(option("filter", "filter").action(ArgAction::Append))
+        .arg(option("query", "Fuzzy filter against <owner>/<repo>"))
+        .arg(flag("cache", "Use the scanned-repos cache"))
+        .arg(flag("no-cache", "Disable cache").conflicts_with("cache"))
+        .arg(
+            option(
+                "config",
+                "Path to the forgemap config (overrides walk-up discovery)",
+            )
+            .value_parser(value_parser!(PathBuf)),
+        )
+}
+
+fn shell_init() -> Command {
+    Command::new("shell-init").about("Print (or --install) a shell wrapper that adds `forgemap cd <slug>` as a real cd. Source it via `eval \"$(forgemap shell-init)\"`.")
+.arg(Arg::new("shell").help("shell"))
+.arg(option("name","Name of the generated wrapper function (default: forgemap)"))
+.arg(flag("install","install"))
+}
+
+fn self_update() -> Command {
+    Command::new("self-update").about("Update forgemap itself — detect which package manager owns this install, show its exact command, and ask before running it")
+.arg(flag("check","Only report whether a newer version exists (exit 1 when outdated); never prompt or run"))
+.arg(flag("print","Print just the update command for this install, without a network request"))
+.arg(flag("json","Emit a machine-readable JSON report"))
+.arg(flag("yes","Skip the confirmation and run the update command right away"))
+}
+
+fn pick() -> Command {
+    Command::new("pick")
+        .about("Interactively pick a cloned repo from the configured layout and print its path")
+        .arg(Arg::new("query").help("Optional fuzzy filter applied before showing the picker"))
+        .arg(
+            option(
+                "config",
+                "Path to the forgemap config (overrides walk-up discovery)",
+            )
+            .value_parser(value_parser!(PathBuf)),
+        )
+}
+
+fn path() -> Command {
+    Command::new("path").about("Print the local path where a repo lives (or would live)")
+.arg(Arg::new("slug").help("owner/repo, forge:owner/repo, full URL, or a fuzzy query matched against cloned repos").required(true))
+.arg(flag("cloned","Only resolve to a cloned repo — a slug that is not cloned under its layout path is looked up across forges (used by `cd`)"))
+.arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
+}
+
+fn open() -> Command {
+    Command::new("open").about("Open a repo in the OS file manager (Explorer on WSL, Finder on macOS, xdg-open elsewhere)")
+.arg(Arg::new("slug").help("owner/repo, forge:owner/repo, full URL, or a fuzzy query matched against cloned repos").required(true))
+.arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
+}
+
+fn move_command() -> Command {
+    Command::new("move").about("Move a repo to where its origin points — after a rename, a transfer, or an origin you repointed by hand")
+.arg(Arg::new("repo").help("Repo to move: slug or fuzzy query (default: the repo you are in)"))
+.arg(flag("all","Move every repo whose folder does not match its origin"))
+.arg(flag("remote-check","Ask the forge whether the remote moved, and repoint origin too"))
+.arg(flag("no-remote-check","Disable remote-check").conflicts_with("remote-check"))
+.arg(flag("agents","Carry Claude Code and Codex session state along, so resume keeps working"))
+.arg(flag("dry-run","Only report what would happen; never prompt or move"))
+.arg(flag("yes","Skip the confirmation for --all"))
+.arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
+}
+
+fn list() -> Command {
+    Command::new("list").about("List cloned repos; with a query, fuzzy-match by owner/repo and print matches").visible_alias("ls")
+.arg(Arg::new("query").help("Optional search term (matched fuzzily against <owner>/<repo>). Omit to list every repo."))
+.arg(option("format","Output format: auto (default), pretty, path, or slug. auto picks pretty in a TTY, path when piped."))
+.arg(option("filter","filter").action(ArgAction::Append))
+.arg(option("limit","Maximum number of matches to print (default: unlimited)"))
+.arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
+}
+
+fn info() -> Command {
+    Command::new("info")
+        .about("Describe this installation: version, binary path, node, and resolved config")
+        .arg(flag("json", "Emit a machine-readable JSON report"))
+        .arg(
+            option(
+                "config",
+                "Path to the forgemap config (overrides walk-up discovery)",
+            )
+            .value_parser(value_parser!(PathBuf)),
+        )
+}
+
+fn import() -> Command {
+    Command::new("import").about("Adopt an existing repo tree: reconcile folders against git remotes and derive a config")
+.arg(Arg::new("path").help("Directory laid out as <server>/<owner>/<repo>").required(true).value_parser(value_parser!(PathBuf)))
+.arg(option("type","Layout type (currently only \"forgemap\")"))
+.arg(option("format","Output format: pretty (default) or json"))
+.arg(flag("remote-check","Check each remote for existence/moves (default true)"))
+.arg(flag("no-remote-check","Disable remote-check").conflicts_with("remote-check"))
+.arg(flag("fix","Apply corrections (move folders, repoint origin URLs)"))
+.arg(flag("write-config","Write a YAML config or augment the existing config from the derived structure"))
+.arg(flag("no-write-config","Disable write-config").conflicts_with("write-config"))
+.arg(option("out","Directory to write the derived config into (defaults to <path>)").value_parser(value_parser!(PathBuf)))
+.arg(flag("force","Overwrite an existing config instead of augmenting it"))
+}
+
+fn delete() -> Command {
+    Command::new("delete").about("Delete one local repo by slug, behind the same safety gates as cleanup (no staleness requirement)")
+.arg(Arg::new("slug").help("owner/repo, forge:owner/repo, or full URL").required(true))
+.arg(flag("dry-run","Only report what would happen; never prompt or delete"))
+.arg(flag("yes","Skip the interactive confirmation (deletes immediately)"))
+.arg(flag("include-worktrees","Also remove linked worktrees outside the repo directory"))
+.arg(flag("include-dirty","Also delete when there are uncommitted changes (those changes are lost)"))
+.arg(flag("include-unpushed","Also delete when there are unpushed commits (those commits are lost)"))
+.arg(flag("include-stashed","Also delete when there is stashed work (that stash is lost)"))
+.arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
+}
+
+fn completion() -> Command {
+    Command::new("completion")
+        .about("Print a shell completion script. Source via `eval \"$(forgemap completion)\"`.")
+        .arg(Arg::new("shell").help("shell"))
+        .arg(flag("install", "install"))
+}
+
+fn clone() -> Command {
+    Command::new("clone").about("Clone one or more repos into the configured local layout")
+.arg(Arg::new("slug").help("owner/repo, forge:owner/repo, or full URL — several, space-separated, are cloned one after the other").num_args(1..).required(true))
+.arg(flag("ssh","Clone every repo over SSH, overriding the configured protocol"))
+.arg(flag("https","Clone every repo over HTTPS, overriding the configured protocol").conflicts_with("ssh"))
+.arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
+}
+
+fn cleanup() -> Command {
+    Command::new("cleanup").about("List stale, clean, fully-pushed repos whose remote still exists, then delete them locally after confirmation")
+.arg(option("days","Minimum age in days since the last commit (default 365)"))
+.arg(option("forge","Restrict to a single forge alias"))
+.arg(flag("dry-run","Only list candidates; never prompt or delete"))
+.arg(flag("yes","Skip the interactive confirmation (deletes immediately)"))
+.arg(flag("include-worktrees","Also remove linked worktrees outside the repo directory"))
+.arg(flag("include-dirty","Also delete repos with uncommitted changes (those changes are lost)"))
+.arg(flag("include-unpushed","Also delete repos with unpushed commits (those commits are lost)"))
+.arg(flag("include-stashed","Also delete repos with stashed work (that stash is lost)"))
+.arg(flag("cache","Use the scanned-repos cache"))
+.arg(flag("no-cache","Disable cache").conflicts_with("cache"))
+.arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
+}
+
+fn cd() -> Command {
+    Command::new("cd")
+        .about("Change directory into a repo (requires shell integration)")
+        .arg(Arg::new("slug").help("owner/repo, forge:owner/repo, full URL, or fuzzy query"))
+}
