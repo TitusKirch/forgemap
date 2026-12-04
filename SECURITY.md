@@ -49,8 +49,8 @@ In scope:
 
 Out of scope:
 
-- Vulnerabilities in upstream dependencies (Node.js, `gh`, git itself) — report those to their respective maintainers.
-- Misconfiguration in the user's environment (e.g. overly permissive `~/.config/forgemap/config.json`).
+- Vulnerabilities in upstream dependencies (Rust crates, Node.js in the npm launcher, `gh`, Git itself) — report those to their respective maintainers.
+- Misconfiguration in the user's environment (e.g. overly permissive `~/.config/forgemap/forgemap.config.json`).
 - Issues that require an already-compromised host system.
 
 ## Credit

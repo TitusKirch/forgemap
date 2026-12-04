@@ -2,7 +2,7 @@
 
 ## Installation
 
-The last TypeScript release is v0.14.0. Before upgrading a TypeScript or JavaScript config, run `npx --yes --package=forgemap@0.14.0 -- forgemap config migrate`. The first Rust minor reads YAML or JSON. It removes the `forgemap/config` module and its `defineForgeMapConfig` export.
+The last TypeScript release is v0.14.0. Before upgrading a TypeScript or JavaScript config, run `npx --yes --package=forgemap@0.14.0 -- forgemap config migrate`. The first Rust minor reads YAML or JSON. The npm launcher exposes neither the old package-root API nor the `forgemap/config` helper.
 
 After the first native release, choose one of these channels.
 
@@ -71,7 +71,7 @@ The maintainer designated the public remediation commits in gitignore-sync PR #5
 | 20  | Install or build selects an unpinned version or third-party binary ([`bd06e53c`][bd06e53c], [`d17a80d8`][d17a80d8])                 | The [toolchain][toolchain] pins Rust 1.100.1, [builds][builds] use Cargo.lock, and [binstall metadata][crate] specifies the release URL and key. The install command requires signed binaries.      |
 | 21  | A noninteractive signer hangs or signs with the wrong key ([`af9cc144`][af9cc144])                                                  | The [signer][stage] rejects encrypted keys, signs with closed stdin and verifies every signature against the committed public key.                                                                  |
 
-Run `python3 -m unittest discover -s scripts/distribution -v` with Python 3.11+, minisign, Node and npm. The suite uses temporary keys, a local installer transport and offline package fixtures. Required port CI continues to run the TypeScript gate and Rust fixture parity against v0.14.0.
+Run `python3 -m unittest discover -s scripts/distribution -v` with Python 3.11+, minisign, Node and npm. The suite uses temporary keys, a local installer transport and offline package fixtures. CI runs the Rust gate, synthetic parity against the v0.14.0 tag and an upgrade from the published v0.14.0 npm tarball through a loopback registry.
 
 [installer]: ../install.sh
 [workflow]: ../.github/workflows/release.yml

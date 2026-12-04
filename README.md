@@ -7,7 +7,6 @@
 [![npm Version](https://img.shields.io/npm/v/forgemap.svg?style=flat-square&color=4f46e5)](https://www.npmjs.com/package/forgemap)
 [![Downloads](https://img.shields.io/npm/dm/forgemap.svg?style=flat-square&color=4f46e5)](https://www.npmjs.com/package/forgemap)
 [![Tests](https://img.shields.io/github/actions/workflow/status/TitusKirch/forgemap/ci.yml?branch=main&style=flat-square&label=tests)](https://github.com/TitusKirch/forgemap/actions/workflows/ci.yml)
-[![Node Version](https://img.shields.io/node/v/forgemap.svg?style=flat-square&color=8993be)](https://www.npmjs.com/package/forgemap)
 [![License: MIT](https://img.shields.io/npm/l/forgemap.svg?style=flat-square&color=10b981)](LICENSE)
 
 ![forgemap demo](.github/assets/demo.gif)
@@ -25,9 +24,9 @@ That's it. Every repo lands at a predictable `<root>/<forge.dir>/<namespace…>/
 
 ## ✨ Features
 
-- **🗂️ Predictable layout** — every clone goes to `<root>/<forge.dir>/<namespace…>/<repo>`, configured once. GitLab subgroups nest as deeply as they do upstream.
+- **🗂️ Predictable layout** — every clone goes to `<root>/<forge.dir>/<namespace…>/<repo>`, configured once. GitLab and Git forges support nested namespaces within the scan depth limit.
 - **🚪 Flexible slug syntax** — `owner/repo`, `forge:group/sub/repo`, full HTTPS URLs (a pasted `…/repo/-/merge_requests/1` still resolves to the repo), or SSH (`git@…:…`, `ssh://…`).
-- **🔍 List & fuzzy search** — `forgemap list` shows every local repo, `forgemap list <term>` filters by owner or repo name (powered by [Fuse.js](https://www.fusejs.io/)); `cd`, `path` and `open` take the same fuzzy terms.
+- **🔍 List & fuzzy search** — `forgemap list` shows every local repo, `forgemap list <term>` filters by owner or repo name; `cd`, `path` and `open` take the same fuzzy terms.
 - **🤖 Forge-aware** — `type: 'github'` shells out to `gh`, `type: 'gitlab'` to `glab` (subgroups included); `type: 'git'` uses plain `git clone` with no extra dependencies.
 - **🔁 Mass sync + status** — `forgemap sync` fetches every clone in parallel, `forgemap status` shows branch / dirty / ahead / behind per repo — narrow either to given owners or forges with a repeatable `--filter`.
 - **📥 Import existing trees** — `forgemap import <path>` adopts a folder already laid out as `<server>/<owner>/<repo>`, reconciles each repo against its git remote (spotting moved or deleted remotes), and derives a config.
@@ -38,14 +37,34 @@ That's it. Every repo lands at a predictable `<root>/<forge.dir>/<namespace…>/
 
 ## 📦 Install & run
 
-The first native Rust minor keeps the `forgemap` npm package and adds signed standalone binaries, `cargo binstall`, and crates.io. The installation guide describes the supported platforms, verification steps, and migration from TypeScript configuration. These channels open after the maintainer’s release rehearsal. [Native distribution](docs/distribution.md#installation)
+After the first native release, install a signed standalone binary with curl and minisign, or install with Cargo. The [distribution guide](docs/distribution.md#installation) documents supported platforms and release verification.
 
-> [!IMPORTANT]
-> Needs **Node 24+** and **`git`** on `PATH`. [`gh`](https://cli.github.com/) (GitHub CLI) is only required when a `type: 'github'` forge is configured, and [`glab`](https://gitlab.com/gitlab-org/cli) (GitLab CLI) when a `type: 'gitlab'` one is — run `forgemap validate` for an exact rundown of what your config needs.
+With curl and minisign on PATH, set `commit` to the trusted full release commit SHA and `version` to the matching numeric version.
+
+```sh
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  curl -q --proto '=https' --proto-redir '=https' -fsSL \
+    "https://raw.githubusercontent.com/TitusKirch/forgemap/${commit:?}/install.sh" -o "$tmp/install.sh"
+  sh "$tmp/install.sh" --version "${version:?}"
+)
+```
+
+Cargo and npm installations use the same command name.
 
 ```bash
-npm install -g forgemap   # or: pnpm add -g forgemap
+cargo binstall --only-signed --strategies crate-meta-data forgemap
+# Or build from the published source crate
+cargo install --locked forgemap
+# Or use the npm launcher with the matching native platform package
+npm install -g forgemap
+```
 
+Git is required on PATH. GitHub and GitLab adapters also require `gh` and `glab` respectively. Run `forgemap validate` to check your configuration.
+
+```bash
 cd ~/projects                            # the directory that should hold all your repos
 forgemap config init                     # write a starter forgemap.config.yaml
 forgemap shell-init --install            # cd wrapper + completion → your rc file (idempotent)
@@ -57,7 +76,7 @@ forgemap cd laravel                      # fuzzy match → jump in; bare `forgem
 
 Already installed? `forgemap self-update` checks the registry, tells you which package manager owns the install, and asks before running its update command.
 
-`forgemap cd` resolves the slug, walks/picks across your cloned repos, and actually changes directory because the shell wrapper from `shell-init` intercepts it before the binary runs. Every other subcommand falls through to the real binary unchanged. Hacking on forgemap itself? See [CONTRIBUTING.md → Trying the CLI locally](CONTRIBUTING.md#trying-the-cli-locally) — covers `pnpm setup`, `pnpm link --global .` and the shell-wrapper source.
+`forgemap cd` resolves the slug, walks/picks across your cloned repos, and actually changes directory because the shell wrapper from `shell-init` intercepts it before the binary runs. Every other subcommand falls through to the real binary unchanged. Hacking on forgemap itself? See [CONTRIBUTING.md → Trying the CLI locally](CONTRIBUTING.md#trying-the-cli-locally).
 
 <details>
 <summary><strong>All commands</strong> — clone, cd, path, list, pick, open, sync/status, import, cleanup, delete, move, validate, shell-init, config, forge, info, self-update</summary>
@@ -95,7 +114,7 @@ forgemap list                       # every repo as a pretty tree
 forgemap list forgemap              # pretty tree (one line per match)
 forgemap list forgemap | fzf        # pipe-friendly path output
 forgemap ls                         # `ls` is an alias for `list`
-forgemap pick                       # interactive picker (consola prompt)
+forgemap pick                       # interactive picker
 forgemap pick kirch                 # picker pre-filtered by fuzzy query
 ```
 
@@ -144,7 +163,7 @@ forgemap import ~/projects --no-write-config # only report, don't touch the conf
 forgemap import ~/projects --format json
 ```
 
-For each repo `import` compares the folder's `<namespace…>/<repo>` against the git `origin`, checks whether the remote still exists or was moved/renamed (GitHub and GitLab via a batched `gh` / `glab` GraphQL query, plain `git` forges via `git ls-remote`), and derives `root` + one forge per server directory. Read-only by default — `--fix` is the only thing that touches the filesystem.
+`import` compares the folder to its origin, checks remote identity with the configured adapter and derives one forge per server directory. By default it writes or augments the config. Use `--no-write-config` for a report and `--fix` to apply folder moves and origin repairs.
 
 ### Reclaim disk — `cleanup`
 
@@ -218,7 +237,7 @@ forgemap config show                 # print the resolved config + which file it
 forgemap forge add work --type gitlab --host gitlab.acme.com --dir comGitlabAcme
 forgemap forge edit work --host gitlab.example.com   # change one field
 forgemap forge remove work           # drop a forge from the config
-forgemap info                        # version, binary path, node and resolved config (--json)
+forgemap info                        # version, binary path and resolved config (--json)
 ```
 
 `forge add` prompts for anything you don't pass. With more than one config file on the walk-up path, `forge` asks which one to change (or take `--config <path>`).
@@ -226,18 +245,16 @@ forgemap info                        # version, binary path, node and resolved c
 ### Update forgemap itself — `self-update`
 
 ```bash
-forgemap self-update                 # version check, then type "yes" to run the update command
+forgemap self-update                 # version check, then confirm an install method
 forgemap self-update --check         # only report (exit 1 when outdated) — for a cron or a status line
 forgemap self-update --print         # print just the command for this install; makes no network call
 forgemap self-update --json          # machine-readable: current, latest, install kind, command, blockers
 forgemap self-update --yes           # non-interactive (scripts)
 ```
 
-forgemap does not own its own installation, so it never updates itself behind your back: it works out **which package manager put it there** — from the resolved binary path, the same way `forgemap info` does — and proposes that manager's command (`npm i -g`, `pnpm add -g`, `bun add -g`, `yarn global add`, `volta install`). Nothing runs until you type `yes`.
+Standalone installations verify the release signatures and replace the executable atomically. A Cargo install uses Cargo. An npm-family install can keep its package manager or switch interactively to a verified standalone binary. `--yes` keeps the current install method. Development builds, project-local packages, ephemeral caches, unknown layouts and unwritable installations report a blocker.
 
-Five cases print the command and deliberately refuse to run it: a **linked dev build** (update it with git), a copy in an **npx/dlx cache** (thrown away after the run), a **project dependency** (bump it in that project's `package.json`), an **unrecognised layout**, and a target directory that **isn't writable** — a `sudo` command is never proposed, let alone run.
-
-Global npm, pnpm, yarn and bun installs check the npm registry. Other installs check GitHub Releases. `FORGEMAP_REGISTRY` and `FORGEMAP_REGISTRY_TIMEOUT_MS` configure the npm lookup.
+The npm family (including Volta) checks the npm registry. Standalone and Cargo installs check GitHub Releases. See [updating a native installation](docs/distribution.md#updating-a-native-installation) for version selection and switching channels.
 
 Interactive commands can show a cached update notice on stderr once per day. A detached process refreshes the cache under `$XDG_CACHE_HOME/forgemap` (default `~/.cache/forgemap`). Set `FORGEMAP_NO_UPDATE_CHECK=1` or `NO_UPDATE_NOTIFIER=1` to disable both the notice and background refresh.
 
@@ -267,7 +284,7 @@ forges:
     protocol: ssh
 ```
 
-Discovery accepts `.yaml`, `.yml`, and `.json`. Keep one config file per directory. Existing TS and JS configs are deprecated. Run `forgemap config migrate` for YAML or `forgemap config migrate --format json` for JSON. Migration evaluates the module, verifies that the new file loads with the same values, and saves the original source and comments in a sibling `.bak` file.
+Discovery accepts `.yaml`, `.yml`, and `.json`. Keep one config file per directory. For an existing TS or JS config, migrate it with the published S0 CLI before upgrading. Run `npx --yes --package=forgemap@0.14.0 -- forgemap config migrate` on your trusted config. S0 preserves a sibling backup. The Rust CLI accepts declarative data and the npm package supplies a launcher. The former `.` and `./config` JavaScript exports have been removed.
 
 The config is discovered by walking **up** from your current directory (so `forgemap cd` works from inside any clone, not just the root), then falling back to a global `$XDG_CONFIG_HOME/forgemap/forgemap.config.*` (i.e. `~/.config/forgemap/`) so commands work from anywhere. Override with `--config <path>` or the `FORGEMAP_CONFIG` env var.
 
@@ -334,7 +351,7 @@ pnpm install
 pnpm check && pnpm typecheck && pnpm test && pnpm build   # the full CI gate
 ```
 
-Every script is in [`package.json`](package.json); setup and local linking in [CONTRIBUTING.md](CONTRIBUTING.md). `pnpm bench` microbenchmarks scanRepos / cache hit / cache rebuild — tune its layout via env vars (`FORGEMAP_BENCH_FORGES`, `FORGEMAP_BENCH_OWNERS`, `FORGEMAP_BENCH_REPOS`, `FORGEMAP_BENCH_RUNS`).
+Every script is in [`package.json`](package.json); setup and local builds in [CONTRIBUTING.md](CONTRIBUTING.md). `pnpm bench` runs Criterion on a cold scan, warm cache hit and expired-cache rebuild — tune its layout via env vars (`FORGEMAP_BENCH_FORGES`, `FORGEMAP_BENCH_OWNERS`, `FORGEMAP_BENCH_REPOS`, `FORGEMAP_BENCH_RUNS`, with a minimum of 10 statistical samples).
 
 </details>
 
