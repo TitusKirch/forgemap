@@ -181,6 +181,12 @@ export function localBlocker(
   evaluation: RepoEvaluation,
   overrides: GateOverrides
 ): string | null {
+  const locked = evaluation.worktrees.filter(
+    (tree) => tree.external && tree.locked
+  );
+  if (locked.length) {
+    return `locked external worktree: ${locked.map((tree) => tree.path).join(', ')}. Unlock with git worktree unlock before removing it`;
+  }
   const failed = evaluation.worktrees.filter((tree) => tree.inspectionFailed);
   if (failed.length)
     return `cannot inspect worktree: ${failed.map((tree) => tree.path).join(', ')}`;

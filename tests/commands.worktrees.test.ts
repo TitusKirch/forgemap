@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import consola from 'consola';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupCommand } from '../src/commands/cleanup.ts';
 import { deleteCommand } from '../src/commands/delete.ts';
@@ -31,12 +32,14 @@ describe('worktree deletion gates', () => {
     git(repo, 'config', 'commit.gpgsign', 'false');
     await writeFile(join(repo, 'file'), 'initial');
     git(repo, 'add', 'file');
+    vi.stubEnv('GIT_COMMITTER_DATE', '2001-01-01T00:00:00Z');
     git(repo, 'commit', '-qm', 'init');
     git(root, 'init', '-q', '--bare', 'remote.git');
     git(repo, 'remote', 'add', 'origin', join(root, 'remote.git'));
     git(repo, 'push', '-qu', 'origin', 'main');
   });
   afterEach(async () => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     process.exitCode = undefined;
     await rm(root, { recursive: true, force: true });
@@ -111,6 +114,84 @@ describe('worktree deletion gates', () => {
     expect(result.out).toContain(linked);
     expect(existsSync(repo)).toBe(true);
   });
+
+  it.each([[], ['--reason', 'on a portable drive']])(
+    'blocks locked external worktrees before confirmation',
+    async (...reason) => {
+      const first = join(root, 'a-clean');
+      const locked = join(root, 'z-locked');
+      for (const path of [first, locked])
+        git(repo, 'worktree', 'add', '-q', '--detach', path);
+      git(repo, 'worktree', 'lock', ...reason, locked);
+      const prompt = vi.spyOn(consola, 'prompt').mockResolvedValue('no');
+      const error = vi.spyOn(consola, 'error');
+      const args = ['--config', config, '--include-worktrees'];
+      const result = await runCli(deleteCommand, ['owner/repo', ...args]);
+      expect(result.exit).toBe(1);
+      expect(error.mock.calls.flat().join(' ')).toContain(
+        'git worktree unlock'
+      );
+      expect(error.mock.calls.flat().join(' ')).toContain(locked);
+      const cleanup = await runCli(cleanupCommand, ['--days', '0', ...args]);
+      expect(cleanup.out).toContain('git worktree unlock');
+      expect(cleanup.out).toContain(locked);
+      expect(prompt).not.toHaveBeenCalled();
+      expect([repo, first, locked].every((path) => existsSync(path))).toBe(
+        true
+      );
+    }
+  );
+
+  it.each(['delete', 'cleanup'])(
+    'keeps the repo when Git refuses removal during %s',
+    async (command) => {
+      const linked = join(root, 'external');
+      git(repo, 'worktree', 'add', '-q', '--detach', linked);
+      const other = join(root, 'forge', 'owner', 'other');
+      // cleanup processes the oldest repo first. Give the second one a newer commit.
+      if (command === 'cleanup') {
+        git(root, 'clone', '-q', '-b', 'main', join(root, 'remote.git'), other);
+        vi.stubEnv('GIT_COMMITTER_DATE', '2002-01-01T00:00:00Z');
+        git(
+          other,
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '--allow-empty',
+          '-qm',
+          'next'
+        );
+        git(other, 'push', '-q', 'origin', 'main');
+      }
+      const empty = join(root, 'forge', 'empty');
+      await mkdir(empty);
+      vi.spyOn(consola, 'prompt').mockImplementationOnce(async () => {
+        await writeFile(
+          join(linked, 'file'),
+          'edit made while waiting for confirmation'
+        );
+        return 'yes';
+      });
+      const error = vi.spyOn(consola, 'error');
+      const args = ['--config', config, '--include-worktrees'];
+      const result =
+        command === 'delete'
+          ? await runCli(deleteCommand, ['owner/repo', ...args])
+          : await runCli(cleanupCommand, ['--days', '0', ...args]);
+      expect(result.exit).toBe(1);
+      expect(error.mock.calls.flat().join(' ')).toContain(linked);
+      expect(existsSync(repo)).toBe(true);
+      expect(existsSync(linked)).toBe(true);
+      if (command === 'cleanup') {
+        expect(existsSync(other)).toBe(false);
+        expect(existsSync(empty)).toBe(false);
+      }
+    }
+  );
 
   it('cleanup reports external worktrees and removes them only after opt-in', async () => {
     const linked = join(root, 'linked');

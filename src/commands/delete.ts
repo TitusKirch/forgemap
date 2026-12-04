@@ -200,11 +200,16 @@ export const deleteCommand = defineCommand({
       return;
     }
 
-    await removeExternalWorktrees(
+    const removalError = await removeExternalWorktrees(
       repo.localPath,
       evaluation.worktrees,
       args['include-dirty']
     );
+    if (removalError) {
+      consola.error(`Kept ${repo.localPath}. ${removalError}`);
+      process.exitCode = 1;
+      return;
+    }
     await rm(repo.localPath, { recursive: true, force: true });
     await removeCachedRepo(
       { config: loaded.config, configDir },

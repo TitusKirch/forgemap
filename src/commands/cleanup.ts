@@ -224,20 +224,27 @@ export const cleanupCommand = defineCommand({
         return;
       }
 
+      let removed = 0;
       for (const c of candidates) {
-        await removeExternalWorktrees(
+        const removalError = await removeExternalWorktrees(
           c.repo.localPath,
           c.worktrees,
           includeDirty
         );
+        if (removalError) {
+          consola.error(`Kept ${c.repo.localPath}. ${removalError}`);
+          process.exitCode = 1;
+          continue;
+        }
         await rm(c.repo.localPath, { recursive: true, force: true });
         await removeCachedRepo(
           { config: loaded.config, configDir },
           c.repo.localPath
         );
+        removed++;
         consola.success(`Deleted ${c.repo.localPath}`);
       }
-      consola.success(`Removed ${candidates.length} repo(s).`);
+      consola.info(`Removed ${removed} repo(s).`);
     }
 
     // Sweep empty owner/server dirs (pre-existing + newly emptied by deletes).

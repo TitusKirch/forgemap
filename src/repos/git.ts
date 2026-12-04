@@ -97,6 +97,7 @@ export interface WorktreeState {
   path: string;
   dirty: boolean;
   external: boolean;
+  locked: boolean;
   detachedUnpushed: boolean;
   inspectionFailed: boolean;
 }
@@ -116,6 +117,7 @@ export async function inspectWorktrees(
     path,
     dirty: false,
     external: false,
+    locked: false,
     detachedUnpushed: false,
     inspectionFailed: true
   });
@@ -131,6 +133,9 @@ export async function inspectWorktrees(
     // Deleting just a linked checkout cannot orphan its siblings.
     if (!main && path !== root) continue;
     const tree = unknown(path);
+    tree.locked = fields.some(
+      (field) => field === 'locked' || field.startsWith('locked ')
+    );
     worktrees.push(tree);
     const rel = relative(root, path);
     tree.external =
@@ -193,16 +198,19 @@ export async function removeExternalWorktrees(
   localPath: string,
   worktrees: WorktreeState[],
   includeDirty: boolean
-): Promise<void> {
+): Promise<string | null> {
   for (const tree of worktrees.filter((tree) => tree.external)) {
     const args = ['worktree', 'remove'];
     if (tree.dirty && includeDirty) args.push('--force');
-    const result = await gitIn(localPath, [...args, '--', tree.path]);
-    if (result.code !== 0)
-      throw new Error(
-        `Cannot remove worktree ${tree.path}: ${result.stderr.trim()}`
-      );
+    try {
+      const result = await gitIn(localPath, [...args, '--', tree.path]);
+      if (result.code !== 0)
+        return `Cannot remove worktree ${tree.path}: ${result.stderr.trim() || `git exited with code ${result.code}`}`;
+    } catch (error) {
+      return `Cannot remove worktree ${tree.path}: ${(error as Error).message}`;
+    }
   }
+  return null;
 }
 
 export interface GitRemote {
