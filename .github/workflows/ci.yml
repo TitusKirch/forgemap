@@ -5,6 +5,8 @@
 name: CI
 
 on:
+  push:
+    branches: [feat/rust]
   pull_request:
     branches:
       - main
