@@ -24,25 +24,31 @@ async function migrate(
   let backedUp = false;
   try {
     await using originalFile = await open(source, 'r');
+    const originalStat = await originalFile.stat({ bigint: true });
     const original = await originalFile.readFile();
     await writeFile(staged, renderConfig(loaded.config, format), {
-      mode: (await originalFile.stat()).mode & 0o777
+      mode: Number(originalStat.mode & 0o777n)
     });
     const checked = await loadForgeMapConfig({ configFile: staged });
     if (!isDeepStrictEqual(checked.config, loaded.config))
       throw new Error('Converted config loads with different values.');
-    await using currentFile = await open(source, 'r');
-    if (!original.equals(await currentFile.readFile()))
-      throw new Error('The original config changed during migration.');
     // link fails if another writer already owns either destination.
-    await link(staged, target);
-    published = true;
     await link(source, backup);
     backedUp = true;
+    await using backupFile = await open(backup, 'r');
+    const backupStat = await backupFile.stat({ bigint: true });
+    if (
+      backupStat.dev !== originalStat.dev ||
+      backupStat.ino !== originalStat.ino ||
+      !original.equals(await backupFile.readFile())
+    )
+      throw new Error('The original config changed during migration.');
+    await link(staged, target);
+    published = true;
     await unlink(source);
   } catch (error) {
-    if (backedUp) await unlink(backup);
     if (published) await unlink(target);
+    if (backedUp) await unlink(backup);
     throw error;
   } finally {
     await rm(scratch, { recursive: true, force: true });
