@@ -1,12 +1,12 @@
 mod agents;
 mod cli;
-mod config;
+use forgemap::config;
 mod delete;
 mod git;
 mod import;
 mod inspect;
 mod install;
-mod layout;
+use forgemap::layout;
 mod moves;
 mod release;
 mod self_update;

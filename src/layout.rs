@@ -103,27 +103,34 @@ pub fn cached(ctx: &Loaded, enabled: bool) -> Result<Vec<Repo>> {
     if !enabled {
         return Ok(scan(ctx)?.repos);
     }
-    let root = ctx.root()?;
-    let forges = serde_json::to_string(&ctx.cfg.forges)?;
-    let dir = env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or(home()?.join(".cache"))
-        .join("forgemap");
-    let file = dir.join("scan-native-v1.json");
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)?
-        .as_millis() as u64;
     let ttl = env::var("FORGEMAP_CACHE_TTL_MS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(60000);
+    cached_in(ctx, &cache_home()?, ttl)
+}
+
+fn cache_home() -> Result<PathBuf> {
+    Ok(env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or(home()?.join(".cache")))
+}
+
+pub fn cached_in(ctx: &Loaded, base: &Path, ttl_ms: u64) -> Result<Vec<Repo>> {
+    let root = ctx.root()?;
+    let forges = serde_json::to_string(&ctx.cfg.forges)?;
+    let dir = base.join("forgemap");
+    let file = dir.join("scan-native-v1.json");
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)?
+        .as_millis() as u64;
     if let Some(c) = fs::read(&file)
         .ok()
         .and_then(|b| serde_json::from_slice::<Cache>(&b).ok())
         && c.version == 1
         && c.root == root
         && c.forges == forges
-        && now.checked_sub(c.written).is_some_and(|age| age < ttl)
+        && now.checked_sub(c.written).is_some_and(|age| age < ttl_ms)
     {
         return Ok(c.repos);
     }
@@ -141,9 +148,7 @@ pub fn cached(ctx: &Loaded, enabled: bool) -> Result<Vec<Repo>> {
     Ok(c.repos)
 }
 pub fn invalidate() -> Result<()> {
-    let base = env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or(home()?.join(".cache"));
+    let base = cache_home()?;
     match fs::remove_file(base.join("forgemap/scan-native-v1.json")) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

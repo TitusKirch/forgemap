@@ -7,6 +7,7 @@ repository = "https://github.com/TitusKirch/forgemap"
 include = [
   "/src/*.rs",
   "/shell/*",
+  "/benches/*.rs",
   "/build.rs",
   "/Cargo.lock",
   "/README.md",
@@ -44,3 +45,10 @@ disabled-strategies = ["quick-install"]
 [package.metadata.binstall.signing]
 algorithm = "minisign"
 pubkey = "PLACEHOLDER_FORGEMAP_MINISIGN_PUBLIC_KEY"
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false }
+
+[[bench]]
+name = "scan"
+harness = false

@@ -103,7 +103,7 @@ def stage(root, registry):
     for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "LICENSE",
                  "README.md", "package.json", "forgemap.schema.json", "install.sh"):
         shutil.copy(ROOT / name, source / name)
-    for name in ("src", "shell", "npm", "scripts/distribution"):
+    for name in ("src", "shell", "benches", "npm", "scripts/distribution"):
         shutil.copytree(ROOT / name, source / name)
     key = root / "fixture.key"
     run(["minisign", "-G", "-W", "-p", source / "minisign.pub", "-s", key])
