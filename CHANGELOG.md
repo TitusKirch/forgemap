@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.14.0](https://github.com/TitusKirch/forgemap/compare/v0.13.1...v0.14.0) (2026-12-04)
+
+
+### Features
+
+* support YAML configs and migrate existing config modules ([7510a88](https://github.com/TitusKirch/forgemap/commit/7510a883f17fbd7c427c0aa098d7ac94a93d1a23)), closes [#147](https://github.com/TitusKirch/forgemap/issues/147)
+* **update:** notify interactive installs of available releases ([329b512](https://github.com/TitusKirch/forgemap/commit/329b512ca6b9b7ff95afb40ac01928ab088e61e9)), closes [#148](https://github.com/TitusKirch/forgemap/issues/148)
+
+
+### Bug Fixes
+
+* distinguish development builds from releases ([cd45d81](https://github.com/TitusKirch/forgemap/commit/cd45d81ca8acaf2f2ccf2614da0e600a663f1517)), closes [#130](https://github.com/TitusKirch/forgemap/issues/130)
+* keep repos when external worktree removal is blocked ([0d9b12f](https://github.com/TitusKirch/forgemap/commit/0d9b12f5f359772f647fb6724bcb00a0e12ceeea)), closes [#145](https://github.com/TitusKirch/forgemap/issues/145)
+* protect linked worktrees during repo deletion ([dcef4e7](https://github.com/TitusKirch/forgemap/commit/dcef4e7648637b544cc8aa54ba6690dfb40cff6d)), closes [#145](https://github.com/TitusKirch/forgemap/issues/145)
+* read migration source bytes and mode from one handle ([d3a03df](https://github.com/TitusKirch/forgemap/commit/d3a03df6a7ff96e2eb8d4a0186fdaae1a0baf892)), closes [#147](https://github.com/TitusKirch/forgemap/issues/147)
+* validate update cache files through their descriptors ([534324a](https://github.com/TitusKirch/forgemap/commit/534324abb4ff228ee891c69b8cab35b135b0e4c3)), closes [#148](https://github.com/TitusKirch/forgemap/issues/148)
+* verify the config backup before publishing a migration ([0201e8b](https://github.com/TitusKirch/forgemap/commit/0201e8bdf1157d2fbccebbed1f44672e766d7628)), closes [#147](https://github.com/TitusKirch/forgemap/issues/147)
+
 ## [0.13.1](https://github.com/TitusKirch/forgemap/compare/v0.13.0...v0.13.1) (2026-12-03)
 
 
