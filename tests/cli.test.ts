@@ -18,10 +18,14 @@ describe('rootCommand meta', () => {
   it('carries the package version, injected at build time', () => {
     const meta = rootCommand.meta as { version?: string };
 
-    const version = pkg.version.replace(/[.+]/g, '\\$&');
-    expect(meta.version).toMatch(
-      new RegExp(`^${version}(?:-dev\\.\\d+\\+[0-9a-f]{4,})?$`)
-    );
+    const devPrefix = `${pkg.version}-dev.`;
+    if (meta.version?.startsWith(devPrefix)) {
+      expect(meta.version.slice(devPrefix.length)).toMatch(
+        /^\d+\+[0-9a-f]{4,}$/
+      );
+    } else {
+      expect(meta.version).toBe(pkg.version);
+    }
   });
 });
 
