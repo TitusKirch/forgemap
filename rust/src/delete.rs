@@ -18,6 +18,7 @@ struct Tree {
     external: bool,
     locked: bool,
     prunable: bool,
+    inspection_failed: bool,
     dirty: bool,
     detached: bool,
 }
@@ -38,7 +39,8 @@ fn inspect(p: &Path) -> Result<Vec<Tree>> {
     let common = git(
         p,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
+    )
+    .ok();
     for (i, record) in list.trim_end_matches('\0').split("\0\0").enumerate() {
         let mut fields = record.split('\0');
         let path = PathBuf::from(
@@ -62,12 +64,12 @@ fn inspect(p: &Path) -> Result<Vec<Tree>> {
                 &root,
                 record.split('\0').skip(1),
                 false,
-                &common,
-            )?);
+                common.as_deref(),
+            ));
             break;
         }
         let external = !path.starts_with(&root);
-        out.push(inspect_one(&path, fields, external, &common)?);
+        out.push(inspect_one(&path, fields, external, common.as_deref()));
     }
     ensure!(!out.is_empty(), "Cannot inspect worktrees");
     Ok(out)
@@ -76,10 +78,10 @@ fn inspect_one<'a>(
     p: &Path,
     fields: impl Iterator<Item = &'a str>,
     external: bool,
-    common: &str,
-) -> Result<Tree> {
+    common: Option<&str>,
+) -> Tree {
     let fields = fields.collect::<Vec<_>>();
-    let mut t = Tree {
+    let mut tree = Tree {
         path: p.into(),
         external,
         locked: fields
@@ -90,31 +92,32 @@ fn inspect_one<'a>(
             .any(|s| *s == "prunable" || s.starts_with("prunable ")),
         ..Tree::default()
     };
-    if t.prunable {
-        return Ok(t);
+    if !tree.prunable {
+        tree.inspection_failed = tree.inspect_checkout(&fields, common).is_err();
     }
-    ensure!(
-        Path::new(&git(p, &["rev-parse", "--show-toplevel"])?) == p
-            && git(
+    tree
+}
+
+impl Tree {
+    fn inspect_checkout(&mut self, fields: &[&str], common: Option<&str>) -> Result<()> {
+        let p = &self.path;
+        ensure!(Path::new(&git(p, &["rev-parse", "--show-toplevel"])?) == p);
+        ensure!(
+            git(
                 p,
                 &["rev-parse", "--path-format=absolute", "--git-common-dir"]
-            )? == common,
-        "Cannot inspect worktree {}",
-        p.display()
-    );
-    ensure!(
-        fields.contains(&"detached") || fields.iter().any(|s| s.starts_with("branch ")),
-        "Cannot inspect worktree {}",
-        p.display()
-    );
-    t.dirty = !git(p, &["status", "--porcelain", "--untracked-files=all"])?.is_empty();
-    t.detached = fields.contains(&"detached")
-        && !git(
-            p,
-            &["log", "HEAD", "--not", "--remotes", "-1", "--format=%H"],
-        )?
-        .is_empty();
-    Ok(t)
+            )? == common.context("Unknown owner")?
+        );
+        ensure!(fields.contains(&"detached") || fields.iter().any(|s| s.starts_with("branch ")));
+        self.dirty = !git(p, &["status", "--porcelain", "--untracked-files=all"])?.is_empty();
+        self.detached = fields.contains(&"detached")
+            && !git(
+                p,
+                &["log", "HEAD", "--not", "--remotes", "-1", "--format=%H"],
+            )?
+            .is_empty();
+        Ok(())
+    }
 }
 fn evaluate(repo: Repo, cutoff: Option<i64>) -> Result<Option<Evaluation>> {
     let p = &repo.path;
@@ -167,6 +170,10 @@ impl Evaluation {
                 v.push(format!("prunable worktree {p}; run git worktree prune"));
                 continue;
             }
+            if t.inspection_failed {
+                v.push(format!("cannot inspect worktree {p}"));
+                continue;
+            }
             if t.external {
                 v.push(format!("external worktree {p}"))
             }
@@ -180,46 +187,40 @@ impl Evaluation {
         v
     }
     fn local_gate(&self, a: &ArgMatches) -> Option<String> {
-        for t in &self.trees {
-            if t.external && t.locked {
-                return Some(format!(
-                    "locked external worktree: {}. Unlock with git worktree unlock before removing it",
-                    t.path.display()
-                ));
-            }
-            if t.prunable {
-                return Some(format!(
-                    "prunable worktree {}; run git worktree prune",
-                    t.path.display()
-                ));
+        let paths = |matches: fn(&Tree) -> bool| {
+            self.trees
+                .iter()
+                .filter(|t| matches(t))
+                .map(|t| t.path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let locked = paths(|t| t.external && t.locked);
+        if !locked.is_empty() {
+            return Some(format!(
+                "locked external worktree: {locked}. Unlock with git worktree unlock before removing it"
+            ));
+        }
+        let failed = paths(|t| t.inspection_failed);
+        if !failed.is_empty() {
+            return Some(format!("cannot inspect worktree: {failed}"));
+        }
+        if let Some(tree) = self.trees.iter().find(|t| t.prunable) {
+            return Some(format!(
+                "prunable worktree {}; run git worktree prune",
+                tree.path.display()
+            ));
+        }
+        if !flag(a, "include-worktrees") {
+            let external = paths(|t| t.external);
+            if !external.is_empty() {
+                return Some(format!("external worktree: {external}"));
             }
         }
-        for (blocked, flagname, prefix) in [
-            (
-                self.trees.iter().any(|t| t.external),
-                "include-worktrees",
-                "external worktree: ",
-            ),
-            (
-                self.trees.iter().any(|t| t.dirty),
-                "include-dirty",
-                "uncommitted changes in ",
-            ),
-        ] {
-            if blocked && !flag(a, flagname) {
-                let paths = self
-                    .trees
-                    .iter()
-                    .filter(|t| {
-                        if flagname == "include-worktrees" {
-                            t.external
-                        } else {
-                            t.dirty
-                        }
-                    })
-                    .map(|t| t.path.display().to_string())
-                    .collect::<Vec<_>>();
-                return Some(format!("{prefix}{}", paths.join(", ")));
+        if !flag(a, "include-dirty") {
+            let dirty = paths(|t| t.dirty);
+            if !dirty.is_empty() {
+                return Some(format!("uncommitted changes in {dirty}"));
             }
         }
         if self.unpushed && !flag(a, "include-unpushed") {
@@ -374,7 +375,10 @@ pub fn delete(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let blocker = e.check_remote(ctx).or_else(|| e.local_gate(a));
     details.retain(|d| {
         !blocker.as_ref().is_some_and(|b| {
-            b == d || (d.starts_with("external worktree ") && b.starts_with("external worktree: "))
+            b == d
+                || (d.starts_with("cannot inspect worktree ")
+                    && b.starts_with("cannot inspect worktree: "))
+                || (d.starts_with("external worktree ") && b.starts_with("external worktree: "))
         })
     });
     if !details.is_empty() {
@@ -413,13 +417,13 @@ pub fn cleanup(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             }),
         )
     });
-    for result in results {
-        if let Some((e, reason)) = result? {
-            if let Some(reason) = reason {
-                kept.push((e, reason));
-            } else {
-                candidates.push(e);
-            }
+    let mut failures = vec![];
+    for (repo, result) in repos.iter().zip(results) {
+        match result {
+            Ok(Some((e, Some(reason)))) => kept.push((e, reason)),
+            Ok(Some((e, None))) => candidates.push(e),
+            Ok(None) => {}
+            Err(error) => failures.push((repo, error)),
         }
     }
     candidates.sort_by_key(|e| e.age);
@@ -453,12 +457,27 @@ pub fn cleanup(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     }
     if !kept.is_empty() {
         println!("{} idle repo(s) kept (not safe to delete):", kept.len());
-        for (e, reason) in kept {
+        for (e, mut reason) in kept {
+            if !reason.starts_with("cannot inspect worktree: ") {
+                for tree in e.trees.iter().filter(|t| t.inspection_failed) {
+                    reason.push_str(&format!(
+                        "; cannot inspect worktree {}",
+                        tree.path.display()
+                    ));
+                }
+            }
             println!(
                 "  {}  {}d idle — {reason}",
                 e.repo.qualified(),
                 (now - e.age) / 86400
             );
+        }
+        println!();
+    }
+    if !failures.is_empty() {
+        println!("{} repo(s) kept (evaluation failed):", failures.len());
+        for (repo, error) in failures {
+            println!("  {} — {error}", repo.qualified());
         }
         println!();
     }
