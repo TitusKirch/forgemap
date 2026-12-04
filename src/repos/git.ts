@@ -1,3 +1,5 @@
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, relative, sep } from 'node:path';
 import { execCapture, type CaptureResult } from '../utils/exec.ts';
 
 export interface RepoStatus {
@@ -89,6 +91,118 @@ export async function pullRepo(localPath: string): Promise<CaptureResult> {
 export async function isClean(localPath: string): Promise<boolean> {
   const result = await gitIn(localPath, ['status', '--porcelain']);
   return result.code === 0 && result.stdout.trim().length === 0;
+}
+
+export interface WorktreeState {
+  path: string;
+  dirty: boolean;
+  external: boolean;
+  detachedUnpushed: boolean;
+  inspectionFailed: boolean;
+}
+
+export async function inspectWorktrees(
+  localPath: string
+): Promise<WorktreeState[]> {
+  const root = await realpath(localPath);
+  let separator = '\0';
+  let list = await gitIn(root, ['worktree', 'list', '--porcelain', '-z']);
+  if (list.code === 129) {
+    // Older Git has line-delimited porcelain only.
+    separator = '\n';
+    list = await gitIn(root, ['worktree', 'list', '--porcelain']);
+  }
+  const unknown = (path: string): WorktreeState => ({
+    path,
+    dirty: false,
+    external: false,
+    detachedUnpushed: false,
+    inspectionFailed: true
+  });
+  if (list.code !== 0 || !list.stdout.endsWith(separator.repeat(2)))
+    return [unknown(root)];
+  const worktrees: WorktreeState[] = [];
+  const records = list.stdout.slice(0, -2).split(separator.repeat(2));
+  const main = records[0]?.split(separator)[0] === `worktree ${root}`;
+  for (const record of records) {
+    const [location, ...fields] = record.split(separator);
+    if (!location?.startsWith('worktree ')) return [unknown(root)];
+    const path = location.slice('worktree '.length);
+    // Deleting just a linked checkout cannot orphan its siblings.
+    if (!main && path !== root) continue;
+    const tree = unknown(path);
+    worktrees.push(tree);
+    const rel = relative(root, path);
+    tree.external =
+      rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel);
+    try {
+      if (fields.some((field) => field.startsWith('prunable'))) continue;
+      const top = await gitIn(path, ['rev-parse', '--show-toplevel']);
+      if (top.code !== 0 || top.stdout.replace(/\r?\n$/, '') !== path) continue;
+      if (path !== root) {
+        const commonDir = [
+          'rev-parse',
+          '--path-format=absolute',
+          '--git-common-dir'
+        ];
+        const [owner, linked] = await Promise.all([
+          gitIn(root, commonDir),
+          gitIn(path, commonDir)
+        ]);
+        if (
+          owner.code !== 0 ||
+          linked.code !== 0 ||
+          owner.stdout !== linked.stdout
+        )
+          continue;
+      }
+      if (
+        !fields.some(
+          (field) => field.startsWith('branch ') || field === 'detached'
+        )
+      )
+        continue;
+      const status = await gitIn(path, [
+        'status',
+        '--porcelain',
+        '--untracked-files=all'
+      ]);
+      if (status.code !== 0) continue;
+      tree.dirty = Boolean(status.stdout.trim());
+      if (fields.includes('detached')) {
+        const commits = await gitIn(path, [
+          'log',
+          'HEAD',
+          '--not',
+          '--remotes',
+          '-1',
+          '--format=%H'
+        ]);
+        if (commits.code !== 0) continue;
+        tree.detachedUnpushed = Boolean(commits.stdout.trim());
+      }
+      tree.inspectionFailed = false;
+    } catch {
+      // A stale registration can point at a directory which no longer exists.
+    }
+  }
+  return worktrees.length ? worktrees : [unknown(root)];
+}
+
+export async function removeExternalWorktrees(
+  localPath: string,
+  worktrees: WorktreeState[],
+  includeDirty: boolean
+): Promise<void> {
+  for (const tree of worktrees.filter((tree) => tree.external)) {
+    const args = ['worktree', 'remove'];
+    if (tree.dirty && includeDirty) args.push('--force');
+    const result = await gitIn(localPath, [...args, '--', tree.path]);
+    if (result.code !== 0)
+      throw new Error(
+        `Cannot remove worktree ${tree.path}: ${result.stderr.trim()}`
+      );
+  }
 }
 
 export interface GitRemote {

@@ -9,7 +9,9 @@ import { mapLimit } from '../utils/concurrency.ts';
 import {
   getLastCommitUnix,
   getOriginUrl,
-  getRepoStatus,
+  countStashes,
+  inspectWorktrees,
+  type WorktreeState,
   hasUnpushedCommits,
   isGitRepo
 } from './git.ts';
@@ -35,6 +37,7 @@ export interface RepoEvaluation {
   name: string;
   /** Newest commit on a local branch; null when the repo has no commits. */
   lastCommitUnix: number | null;
+  worktrees: WorktreeState[];
   dirty: boolean;
   unpushed: boolean;
   /** Entries on the stash; deleting the repo destroys them. */
@@ -85,10 +88,12 @@ export async function evaluateRepo(
     }
   }
 
-  const status = await getRepoStatus(repo.localPath);
-  const dirty = status.dirty;
-  const stashes = status.stashes;
-  const unpushed = await hasUnpushedCommits(repo.localPath);
+  const worktrees = await inspectWorktrees(repo.localPath);
+  const dirty = worktrees.some((tree) => tree.dirty);
+  const stashes = await countStashes(repo.localPath);
+  const unpushed =
+    worktrees.some((tree) => tree.detachedUnpushed) ||
+    (await hasUnpushedCommits(repo.localPath));
 
   let owner = repo.owner;
   let name = repo.repo;
@@ -106,10 +111,24 @@ export async function evaluateRepo(
     owner,
     name,
     lastCommitUnix,
+    worktrees,
     dirty,
     unpushed,
     stashes
   };
+}
+
+export function worktreeDetails(worktrees: WorktreeState[]): string[] {
+  const details: string[] = [];
+  for (const tree of worktrees) {
+    if (tree.inspectionFailed)
+      details.push(`cannot inspect worktree ${tree.path}`);
+    if (tree.external) details.push(`external worktree ${tree.path}`);
+    if (tree.dirty) details.push(`uncommitted changes in ${tree.path}`);
+    if (tree.detachedUnpushed)
+      details.push(`unpushed detached HEAD in ${tree.path}`);
+  }
+  return details;
 }
 
 /** What {@link classifyRemotes} needs of a repo: the forge to ask, the
@@ -121,6 +140,7 @@ export type RemoteCandidate = Pick<
 
 /** Which local-work gates the caller has explicitly opted to override. */
 export interface GateOverrides {
+  includeWorktrees: boolean;
   includeDirty: boolean;
   includeUnpushed: boolean;
   includeStashed: boolean;
@@ -145,8 +165,9 @@ function stashedReason(stashes: number): string {
  * carries its count, so it has no fixed key.
  */
 export function localGateOverride(reason: string): string | undefined {
-  if (reason === UNCOMMITTED) return '--include-dirty';
-  if (reason === UNPUSHED) return '--include-unpushed';
+  if (reason.startsWith('external worktree')) return '--include-worktrees';
+  if (reason.startsWith(UNCOMMITTED)) return '--include-dirty';
+  if (reason.startsWith(UNPUSHED)) return '--include-unpushed';
   if (reason.startsWith(STASHED)) return '--include-stashed';
   return undefined;
 }
@@ -160,8 +181,26 @@ export function localBlocker(
   evaluation: RepoEvaluation,
   overrides: GateOverrides
 ): string | null {
-  if (evaluation.dirty && !overrides.includeDirty) return UNCOMMITTED;
-  if (evaluation.unpushed && !overrides.includeUnpushed) return UNPUSHED;
+  const failed = evaluation.worktrees.filter((tree) => tree.inspectionFailed);
+  if (failed.length)
+    return `cannot inspect worktree: ${failed.map((tree) => tree.path).join(', ')}`;
+  const external = evaluation.worktrees.filter((tree) => tree.external);
+  if (external.length && !overrides.includeWorktrees)
+    return `external worktree: ${external.map((tree) => tree.path).join(', ')}`;
+  if (evaluation.dirty && !overrides.includeDirty) {
+    const paths = evaluation.worktrees
+      .filter((tree) => tree.dirty)
+      .map((tree) => tree.path);
+    return paths.length ? `${UNCOMMITTED} in ${paths.join(', ')}` : UNCOMMITTED;
+  }
+  if (evaluation.unpushed && !overrides.includeUnpushed) {
+    const paths = evaluation.worktrees
+      .filter((tree) => tree.detachedUnpushed)
+      .map((tree) => tree.path);
+    return paths.length
+      ? `${UNPUSHED} on detached HEAD in ${paths.join(', ')}`
+      : UNPUSHED;
+  }
   if (evaluation.stashes > 0 && !overrides.includeStashed) {
     return stashedReason(evaluation.stashes);
   }

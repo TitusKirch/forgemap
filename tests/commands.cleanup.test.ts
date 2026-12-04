@@ -104,10 +104,17 @@ describe('cleanupCommand', () => {
         const cwd = opts?.cwd ?? '';
         const s = repos[cwd];
         if (cmd === 'git') {
+          if (args[1] === '--show-toplevel') return ok(cwd);
           if (args[0] === 'rev-parse') return s?.isRepo ? ok('true') : fail();
           if (args[0] === 'remote' && args[1] === 'get-url') {
             return s?.origin ? ok(s.origin) : fail();
           }
+          if (args[0] === 'worktree')
+            return {
+              code: 0,
+              stdout: `worktree ${cwd}\0branch refs/heads/main\0\0`,
+              stderr: ''
+            };
           if (args[0] === 'branch') return ok('main');
           if (args[0] === 'status') return ok(s?.dirty ? 'M file' : '');
           if (args[0] === 'stash') {

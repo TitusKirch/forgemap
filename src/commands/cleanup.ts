@@ -1,3 +1,4 @@
+import { removeExternalWorktrees } from '../repos/git.ts';
 import { rm } from 'node:fs/promises';
 import { defineCommand } from 'citty';
 import consola from 'consola';
@@ -13,6 +14,7 @@ import {
   localBlocker,
   pruneEmptyDirs,
   remoteBlocker,
+  worktreeDetails,
   type StaleRepoEvaluation
 } from '../repos/evaluate.ts';
 import { mapLimit } from '../utils/concurrency.ts';
@@ -50,6 +52,11 @@ export const cleanupCommand = defineCommand({
     yes: {
       type: 'boolean',
       description: 'Skip the interactive confirmation (deletes immediately)',
+      default: false
+    },
+    'include-worktrees': {
+      type: 'boolean',
+      description: 'Also remove linked worktrees outside the repo directory',
       default: false
     },
     'include-dirty': {
@@ -112,7 +119,12 @@ export const cleanupCommand = defineCommand({
     const includeDirty = Boolean(args['include-dirty']);
     const includeUnpushed = Boolean(args['include-unpushed']);
     const includeStashed = Boolean(args['include-stashed']);
-    const overrides = { includeDirty, includeUnpushed, includeStashed };
+    const overrides = {
+      includeWorktrees: args['include-worktrees'],
+      includeDirty,
+      includeUnpushed,
+      includeStashed
+    };
 
     // Dirty / unpushed / stashed only block when the matching --include flag
     // is off. A missing remote is ALWAYS a hard stop (never overridable). So
@@ -139,7 +151,7 @@ export const cleanupCommand = defineCommand({
       );
       for (const c of candidates) {
         const flags = [
-          c.dirty ? colors.red('dirty') : '',
+          ...worktreeDetails(c.worktrees).map((detail) => colors.red(detail)),
           c.unpushed ? colors.red('unpushed') : '',
           c.stashes > 0 ? colors.red(`stashed:${c.stashes}`) : ''
         ]
@@ -159,7 +171,7 @@ export const cleanupCommand = defineCommand({
       );
       for (const k of kept) {
         process.stdout.write(
-          `  ${colors.dim(`${k.repo.repo.forgeName}:${k.repo.repo.slug}  ${ageDays(k.repo.lastCommitUnix)}d idle — ${k.reason}`)}\n`
+          `  ${colors.dim(`${k.repo.repo.forgeName}:${k.repo.repo.slug}  ${ageDays(k.repo.lastCommitUnix)}d idle — ${[k.reason, ...worktreeDetails(k.repo.worktrees)].join('; ')}`)}\n`
         );
       }
       process.stdout.write('\n');
@@ -213,6 +225,11 @@ export const cleanupCommand = defineCommand({
       }
 
       for (const c of candidates) {
+        await removeExternalWorktrees(
+          c.repo.localPath,
+          c.worktrees,
+          includeDirty
+        );
         await rm(c.repo.localPath, { recursive: true, force: true });
         await removeCachedRepo(
           { config: loaded.config, configDir },
