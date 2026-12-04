@@ -8,7 +8,7 @@ import {
   resolveBinary,
   updateBlocker
 } from '../install/detect.ts';
-import { fetchLatestVersion } from '../install/registry.ts';
+import { fetchLatestVersion, versionSource } from '../install/registry.ts';
 import { appVersion, isDevVersion, isOutdated } from '../install/version.ts';
 import { canPrompt } from '../repos/picker.ts';
 import { execInherit } from '../utils/exec.ts';
@@ -33,7 +33,7 @@ export const selfUpdateCommand = defineCommand({
     print: {
       type: 'boolean',
       description:
-        'Print just the update command for this install, without asking the registry',
+        'Print just the update command for this install, without a network request',
       default: false
     },
     json: {
@@ -51,6 +51,8 @@ export const selfUpdateCommand = defineCommand({
   async run({ args }) {
     const install = classifyInstall(resolveBinary(process.argv[1]));
     const current = appVersion;
+    const source = versionSource(install.kind);
+    const provider = source === 'npm' ? 'registry' : 'GitHub Releases';
     const devBuild = isDevVersion(current) || install.kind === 'linked';
     const command =
       !devBuild && install.command ? formatCommand(install.command) : null;
@@ -73,7 +75,7 @@ export const selfUpdateCommand = defineCommand({
 
     const { version: latest, error } = devBuild
       ? { version: null, error: null }
-      : await fetchLatestVersion();
+      : await fetchLatestVersion(PACKAGE_NAME, source);
     const outdated = devBuild
       ? null
       : Boolean(latest && isOutdated(current, latest));
@@ -111,7 +113,7 @@ export const selfUpdateCommand = defineCommand({
 
     if (error) {
       consola.error(
-        `Could not ask the registry for the latest version — ${error}.`
+        `Could not check the latest version (${provider}) — ${error}.`
       );
       if (command) {
         consola.info(`Update it yourself with: ${colors.cyan(command)}`);
@@ -124,7 +126,7 @@ export const selfUpdateCommand = defineCommand({
       // A version *ahead* of the registry is normal on a dev build, so name the
       // registry's answer instead of implying the two agree.
       const trailer =
-        latest && latest !== current ? ` (registry latest: v${latest})` : '';
+        latest && latest !== current ? ` (${provider} latest: v${latest})` : '';
       consola.success(
         `forgemap ${colors.cyan(`v${current}`)} is up to date${trailer}.`
       );

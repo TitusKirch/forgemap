@@ -19,7 +19,8 @@ vi.mock('../src/install/detect.ts', async (importOriginal) => {
     await importOriginal<typeof import('../src/install/detect.ts')>();
   return { ...actual, classifyInstall: classifyInstallMock };
 });
-vi.mock('../src/install/registry.ts', () => ({
+vi.mock('../src/install/registry.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/install/registry.ts')>()),
   fetchLatestVersion: fetchLatestVersionMock
 }));
 vi.mock('../src/utils/exec.ts', () => ({ execInherit: execInheritMock }));

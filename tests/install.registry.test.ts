@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchLatestVersion } from '../src/install/registry.ts';
+import { fetchLatestVersion, versionSource } from '../src/install/registry.ts';
 
 const ENV_KEYS = ['FORGEMAP_REGISTRY', 'FORGEMAP_REGISTRY_TIMEOUT_MS'];
 
@@ -26,6 +26,24 @@ describe('fetchLatestVersion', () => {
       else process.env[key] = value;
     }
     vi.unstubAllGlobals();
+  });
+
+  it('uses the GitHub release tag for installs outside npm, pnpm, yarn and bun', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ tag_name: 'v2.0.0' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      fetchLatestVersion('forgemap', versionSource('volta'))
+    ).resolves.toEqual({ version: '2.0.0', error: null });
+    expect(requestedUrl(fetchMock)).toBe(
+      'https://api.github.com/repos/TitusKirch/forgemap/releases/latest'
+    );
+    for (const kind of [
+      'npm-global',
+      'pnpm-global',
+      'yarn-global',
+      'bun-global'
+    ] as const)
+      expect(versionSource(kind)).toBe('npm');
   });
 
   it('reads the version off the latest dist-tag', async () => {

@@ -235,7 +235,9 @@ forgemap does not own its own installation, so it never updates itself behind yo
 
 Five cases print the command and deliberately refuse to run it: a **linked dev build** (update it with git), a copy in an **npx/dlx cache** (thrown away after the run), a **project dependency** (bump it in that project's `package.json`), an **unrecognised layout**, and a target directory that **isn't writable** — a `sudo` command is never proposed, let alone run.
 
-This is the only subcommand that talks to the network outside of git: it asks `registry.npmjs.org` for the `latest` dist-tag, under a 5 s timeout, and only when you run it — there is no background update check. `FORGEMAP_REGISTRY` points it at a mirror, `FORGEMAP_REGISTRY_TIMEOUT_MS` changes the timeout.
+Global npm, pnpm, yarn and bun installs check the npm registry. Other installs check GitHub Releases. `FORGEMAP_REGISTRY` and `FORGEMAP_REGISTRY_TIMEOUT_MS` configure the npm lookup.
+
+Interactive commands can show a cached update notice on stderr once per day. A detached process refreshes the cache under `$XDG_CACHE_HOME/forgemap` (default `~/.cache/forgemap`). Set `FORGEMAP_NO_UPDATE_CHECK=1` or `NO_UPDATE_NOTIFIER=1` to disable both the notice and background refresh.
 
 </details>
 
