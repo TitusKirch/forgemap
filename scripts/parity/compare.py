@@ -273,6 +273,8 @@ def main():
                  "UV_THREADPOOL_SIZE":"1","PARITY_GIT":shutil.which("git"),"FORGEMAP_CONFIG":str(cfg),
                  "GIT_OPTIONAL_LOCKS":"0","GIT_CONFIG_NOSYSTEM":"1","CI":"true","NO_COLOR":"1",
                  "GIT_TERMINAL_PROMPT":"0","PYTHONDONTWRITEBYTECODE":"1"}
+            if "LLVM_PROFILE_FILE" in os.environ:
+                env["LLVM_PROFILE_FILE"] = os.environ["LLVM_PROFILE_FILE"]
             comparison=Comparison(args.ts,args.rust,env,cfg.parent)
         print("# forgemap v0.14.0 parity\n",flush=True)
         comparison.run(not args.real)

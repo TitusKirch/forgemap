@@ -1,7 +1,7 @@
 """Exercise the native update contract in a disposable HOME, using only loopback.
 
 Pass --s0 with the published 0.14.0 npm tarball for the cross-version check.
-The checkout needs its locked node_modules for the S0 package's dependencies.
+Pass --s0-deps with the node_modules installed from the historical S0 lockfile.
 """
 import argparse
 import base64
@@ -44,6 +44,7 @@ def run(args, env=None, code=0, **kwargs):
 class Registry:
     def __init__(self):
         self.routes = {}
+        self.redirects = {}
         self.requests = collections.Counter()
         registry = self
 
@@ -51,6 +52,11 @@ class Registry:
             def do_GET(self):
                 path = unquote(self.path)
                 registry.requests[path] += 1
+                if path in registry.redirects:
+                    self.send_response(302)
+                    self.send_header("Location", registry.redirects[path])
+                    self.end_headers()
+                    return
                 body = registry.routes.get(path)
                 self.send_response(200 if body is not None else 404)
                 if isinstance(body, dict):
@@ -96,7 +102,7 @@ def archive(path, binary):
         tar.addfile(info, io.BytesIO(binary))
 
 
-def stage(root, registry):
+def stage(root, registry, coverage_binary=None):
     """Build the host Rust package with a disposable trust anchor and stage via #150."""
     source = root / "source"
     source.mkdir()
@@ -120,8 +126,18 @@ def stage(root, registry):
     pkg.write_text(json.dumps(dict(json.loads(pkg.read_text()), version=CURRENT)))
     (source / ".release-please-manifest.json").write_text(json.dumps({".": CURRENT}))
     target = Path(os.environ.get("CARGO_TARGET_DIR", source / "target")).resolve()
-    run(["cargo", "build", "--locked", "--release", "--target-dir", target], cwd=source)
-    binary = (target / "release/forgemap").read_bytes()
+    build_env = os.environ.copy()
+    profile = "release"
+    if coverage_binary:
+        # Keep the instrumented binary for llvm-cov after the fixture is removed.
+        # Attribute its disposable build paths to the checked-out sources.
+        profile = "dev"
+        build_env["RUSTFLAGS"] = build_env.get("RUSTFLAGS", "") + f" --remap-path-prefix={source}={ROOT}"
+    run(["cargo", "build", "--locked", "--profile", profile, "--target-dir", target], cwd=source, env=build_env)
+    executable = target / ("debug" if coverage_binary else "release") / "forgemap"
+    if coverage_binary:
+        shutil.copyfile(executable, coverage_binary)
+    binary = executable.read_bytes()
     platform = run(["node", "-p", "process.platform+'-'+process.arch"]).stdout.strip()
     host = {"linux-x64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl",
             "darwin-x64": "x86_64-apple-darwin", "darwin-arm64": "aarch64-apple-darwin"}[platform]
@@ -193,7 +209,8 @@ def base_env(root, registry):
     home = root / "home"
     home.mkdir()
     # Do not inherit the caller's manager homes, rc files, CI or repository config.
-    return dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm",
+    return dict({k: os.environ[k] for k in ("LLVM_PROFILE_FILE",) if k in os.environ},
+                PATH=os.environ["PATH"], HOME=str(home), TERM="xterm",
                 XDG_CACHE_HOME=str(root / "cache"), FORGEMAP_REGISTRY=registry.url,
                 FORGEMAP_API_URL=registry.url, FORGEMAP_DOWNLOAD_URL=registry.url + "/assets",
                 npm_config_prefix=str(root / "global"), npm_config_registry=registry.url,
@@ -247,7 +264,54 @@ def standalone(root, env, registry, binary, host, key):
     exe.unlink()
 
 
-def install_managed(prefix, env, registry, s0):
+def cargo_update(root, env, registry, binary):
+    """Check Cargo ownership, metadata redirects, and the manager's postcondition."""
+    cargo_home = root / "cargo-install"
+    tools = cargo_home / "bin"
+    tools.mkdir(parents=True)
+    exe = tools / "forgemap"
+    exe.write_bytes(binary)
+    exe.chmod(0o755)
+    cmd = [exe, "self-update"]
+    env = dict(env, CARGO_HOME=str(cargo_home), PATH=str(tools) + ":" + env["PATH"])
+
+    endpoint = "/releases/latest"
+    registry.redirects[endpoint] = "/mirror/current"
+    registry.routes["/mirror/current"] = {"tag_name": "v" + CURRENT}
+    assert "up to date" in run(cmd + ["--check"], env).stdout
+    assert registry.requests["/mirror/current"] > 0
+    for invalid, message in [(b"offline", "sent no JSON"), ({}, "named no tag"),
+                             ({"tag_name": "nightly"}, "no release tag")]:
+        registry.routes["/mirror/current"] = invalid
+        result = json.loads(run(cmd + ["--json"], env, 1).stdout)
+        assert result["install"]["kind"] == "cargo" and message in result["error"]
+        assert run([exe, "--version"], env).stdout.strip() == "forgemap " + CURRENT
+    registry.redirects["/mirror/current"] = endpoint
+    assert "redirected too often" in run(cmd + ["--check"], env, 1).stderr
+    registry.redirects.clear()
+
+    registry.routes[endpoint] = {"tag_name": "v" + NEW}
+    report = json.loads(run(cmd + ["--json"], env, 1).stdout)
+    assert report["command"] == "cargo install --locked forgemap@" + NEW
+    assert run(cmd + ["--print"], env).stdout.strip() == report["command"]
+    # Model both a failed Cargo invocation and an exact-version install. Only
+    # the fixture owns this prefix; it never consults the real Cargo registry.
+    manager = tools / "cargo"
+    manager.write_text("#!/bin/sh\nexit 19\n")
+    manager.chmod(0o755)
+    run(cmd + ["--yes"], env, 19)
+    assert run([exe, "--version"], env).stdout.strip() == "forgemap " + CURRENT
+    replacement = root / "cargo-replacement"
+    replacement.write_text("#!/bin/sh\necho 'forgemap " + NEW + "'\n")
+    replacement.chmod(0o755)
+    manager.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/cargo-argv"\n'
+                       'mv "$REPLACEMENT" "$CARGO_HOME/bin/forgemap"\n')
+    result = run(cmd + ["--yes"], dict(env, REPLACEMENT=str(replacement)))
+    assert "Updated forgemap to v" + NEW in result.stdout
+    assert (Path(env["HOME"]) / "cargo-argv").read_text().splitlines() == ["install", "--locked", "forgemap@" + NEW]
+
+
+def install_managed(prefix, env, registry, s0, s0_deps):
     entry = prefix / "bin/forgemap"
     cache = Path(env["XDG_CACHE_HOME"]) / "forgemap/update-check.json"
     if s0:
@@ -259,7 +323,7 @@ def install_managed(prefix, env, registry, s0):
             tar.extractall(wrapper.parent / "unpacked", filter="data")
         for file in (wrapper.parent / "unpacked/package").iterdir():
             file.rename(wrapper / file.name)
-        (wrapper / "node_modules").symlink_to(ROOT / "node_modules")
+        (wrapper / "node_modules").symlink_to(s0_deps.resolve(strict=True))
         entry.parent.mkdir()
         entry.symlink_to(wrapper / "dist/bin/forgemap.mjs")
         assert run([entry, "--version"], env).stdout.strip() == "0.14.0"
@@ -405,15 +469,20 @@ def managed(root, entry, env, registry, host, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--s0", type=Path)
+    parser.add_argument("--s0-deps", type=Path, help="node_modules installed from the v0.14.0 lockfile")
+    parser.add_argument("--coverage-binary", type=Path, help="retain the instrumented update fixture for llvm-cov")
     args = parser.parse_args()
+    if bool(args.s0) != bool(args.s0_deps):
+        parser.error("--s0 and --s0-deps must be supplied together")
     with tempfile.TemporaryDirectory() as work, Registry() as registry:
         root = Path(work)
         env = base_env(root, registry)
-        binary, host, key = stage(root, registry)
+        binary, host, key = stage(root, registry, args.coverage_binary)
+        cargo_update(root, env, registry, binary)
         standalone(root, env, registry, binary, host, key)
         prefix = Path(env["npm_config_prefix"])
         env["PATH"] = str(prefix / "bin") + ":" + env["PATH"]
-        entry, cache = install_managed(prefix, env, registry, args.s0)
+        entry, cache = install_managed(prefix, env, registry, args.s0, args.s0_deps)
         notices(entry, cache, env, registry)
         manager_layouts(root, env, registry)
         managed(root, entry, env, registry, host, key)

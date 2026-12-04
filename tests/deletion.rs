@@ -29,6 +29,7 @@ impl Fixture {
         path.extend(env::split_paths(&env::var_os("PATH").unwrap()));
         let mut cmd = Command::new(program);
         cmd.env_clear()
+            .envs(std::env::vars_os().filter(|(k, _)| k == "LLVM_PROFILE_FILE"))
             .env("HOME", home)
             .env("PATH", env::join_paths(path).unwrap())
             .env("GIT_CONFIG_NOSYSTEM", "1")

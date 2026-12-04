@@ -21,6 +21,7 @@ fn multi_clone_uses_each_adapter_and_keeps_gitlab_host_local() {
     let cmd = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_forgemap"));
         cmd.env_clear()
+            .envs(std::env::vars_os().filter(|(k, _)| k == "LLVM_PROFILE_FILE"))
             .env("PATH", dir.path())
             .env("HOME", dir.path())
             .env("FORGEMAP_CONFIG", &config)
@@ -68,6 +69,7 @@ fn sync_skips_a_dirty_checkout_when_pulling() {
     let output = Command::new(env!("CARGO_BIN_EXE_forgemap"))
         .current_dir(dir.path())
         .env_clear()
+        .envs(std::env::vars_os().filter(|(k, _)| k == "LLVM_PROFILE_FILE"))
         .env("PATH", dir.path())
         .env("HOME", dir.path())
         .args(["sync", "--pull", "--sequential"])

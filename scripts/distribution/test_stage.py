@@ -171,6 +171,15 @@ class SignedStage(unittest.TestCase):
         result = subprocess.check_output([project / "node_modules/.bin/forgemap", "--version"], text=True)
         self.assertEqual(result.strip(), "forgemap " + self.version)
 
+        # The installed native package provides a CLI only. Probe both former
+        # library entry points through the same resolution used by applications.
+        for specifier in ("forgemap", "forgemap/config"):
+            result = subprocess.run(["node", "--input-type=module", "-e",
+                                     "await import(process.argv[1])", specifier],
+                                    cwd=project, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ERR_MODULE_NOT_FOUND", result.stderr)
+
     def test_signed_npm_packages_match_binary_and_reject_tampering(self):
         self.run_stage("verify")
         with tarfile.open(self.stage / f"forgemap-{self.host_platform}-{self.version}.tgz") as platform:

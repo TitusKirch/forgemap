@@ -8,6 +8,7 @@ fn cli(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_forgemap"))
         .current_dir(dir)
         .env_clear()
+        .envs(std::env::vars_os().filter(|(k, _)| k == "LLVM_PROFILE_FILE"))
         .env("HOME", dir)
         .env("PATH", std::env::var_os("PATH").unwrap())
         .args(args)

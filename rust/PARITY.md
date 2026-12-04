@@ -56,7 +56,7 @@ These are wall times from the same fixture run. Move dry runs were slower in Rus
 - The YAML round-trip test changes a forge host while preserving the leading comment, the inline comment and an unrelated quoted scalar byte for byte. The selected combination uses serde-saphyr for deserialization and yaml-edit's file syntax tree for edits. Serializing the deserialized config alone loses the comments.
 - The native scan cache has its own filename and version. A TypeScript cache may coexist. The fixture seeds the old cache before running either binary.
 - A clean, pushed external worktree is described as an external worktree. A blocker appears once, and a prunable registration names `git worktree prune`. Deletion still requires the remote and local checks.
-- Native updater fixtures run with `python3 scripts/parity/update.py` and require minisign. Pass `--s0 /path/to/forgemap-0.14.0.tgz` to exercise the published TypeScript CLI updating through npm. The fixture checks the tarball against the published SHA-512, builds a native host binary with a disposable key and serves the signed packages on loopback.
+- Native updater fixtures run with `python3 scripts/parity/update.py` and require minisign. Pass `--s0 /path/to/forgemap-0.14.0.tgz --s0-deps /path/to/built-S0/node_modules` to exercise the published TypeScript CLI updating through npm. The fixture checks the tarball against the published SHA-512, builds a native host binary with a disposable key and serves the signed packages on loopback.
 
 ## Maintainer evidence for #152
 
