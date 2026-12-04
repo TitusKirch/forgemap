@@ -1,73 +1,40 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'pathe';
-import type { ForgeConfig, ForgeMapConfig } from './schema.ts';
+import { stringify } from 'yaml';
+import { findConfigIn } from './load.ts';
+import type { ForgeMapConfig } from './schema.ts';
 
-const HEADER = `/**
- * forgemap configuration.
- *
- * For type-safe authoring, install forgemap and switch to:
- *   import { defineForgeMapConfig } from 'forgemap/config';
- *   export default defineForgeMapConfig({ ... });
- *
- * @type {import('forgemap').ForgeMapUserConfig}
- */`;
+const SCHEMA =
+  'https://github.com/TitusKirch/forgemap/releases/latest/download/forgemap.schema.json';
 
-/** Quote a forge key unless it's already a bare JS identifier. */
-function quoteKey(name: string): string {
-  return /^[A-Za-z_$][\w$]*$/.test(name) ? name : `'${name}'`;
+export function renderConfig(
+  config: ForgeMapConfig,
+  format: 'yaml' | 'json' = 'yaml'
+): string {
+  if (format === 'json')
+    return JSON.stringify({ $schema: SCHEMA, ...config }, null, 2) + '\n';
+  return `# yaml-language-server: $schema=${SCHEMA}\n${stringify(config)}`;
 }
 
-function renderForge(forge: ForgeConfig): string {
-  const lines = [
-    `      type: '${forge.type}',`,
-    `      host: '${forge.host}',`,
-    `      dir: '${forge.dir}'`
-  ];
-  if (forge.protocol) {
-    lines.splice(1, 0, `      protocol: '${forge.protocol}',`);
-  }
-  return `{\n${lines.join('\n')}\n    }`;
-}
-
-/** Serialize a config to a `forgemap.config.ts` module body. */
-export function renderConfigModule(config: ForgeMapConfig): string {
-  const forgeEntries = Object.entries(config.forges)
-    .map(([name, forge]) => `    ${quoteKey(name)}: ${renderForge(forge)}`)
-    .join(',\n');
-  return `${HEADER}
-export default {
-  root: '${config.root}',
-  defaultForge: '${config.defaultForge}',${config.protocol ? `\n  protocol: '${config.protocol}',` : ''}
-  forges: {
-${forgeEntries}
-  }
-};
-`;
-}
-
-export interface WriteConfigOptions {
-  outDir: string;
-  force?: boolean;
-}
-
-/** Write a `forgemap.config.ts` into `outDir`. Returns null when the file
- *  already exists and `force` is not set (the caller decides how to report). */
 export async function writeConfigFile(
   config: ForgeMapConfig,
-  options: WriteConfigOptions
+  options: { outDir: string; path?: string; force?: boolean }
 ): Promise<{ path: string } | null> {
-  const outDir = resolve(process.cwd(), options.outDir);
-  const target = join(outDir, 'forgemap.config.ts');
+  const target = resolve(
+    options.path ?? join(options.outDir, 'forgemap.config.yaml')
+  );
+  const existing = findConfigIn(dirname(target));
+  if (existing && existing !== target)
+    throw new Error(
+      `Config already exists at ${existing}. Use that file or run forgemap config migrate.`
+    );
   await mkdir(dirname(target), { recursive: true });
   try {
-    await writeFile(target, renderConfigModule(config), {
-      encoding: 'utf8',
+    await writeFile(target, renderConfig(config), {
       flag: options.force ? 'w' : 'wx'
     });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      return null;
-    }
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return null;
     throw error;
   }
   return { path: target };

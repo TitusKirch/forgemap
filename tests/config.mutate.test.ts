@@ -52,6 +52,25 @@ describe('mutateConfigFile', () => {
     expect(written).not.toContain('git.example.com');
   });
 
+  it('preserves YAML comments and order through add, edit and remove', async () => {
+    const path = join(dir, 'forgemap.config.yml');
+    await writeFile(
+      path,
+      '# main config\nroot: .\nforges:\n  gh:\n    dir: gh # local directory\n    host: github.com\n    type: github\n'
+    );
+    await mutateConfigFile(path, (c) =>
+      addForge(c, 'work', { type: 'git', host: 'work', dir: 'w' })
+    );
+    await mutateConfigFile(path, (c) => editForge(c, 'gh', { dir: 'repos' }));
+    await mutateConfigFile(path, (c) => removeForge(c, 'work'));
+    const out = await readFile(path, 'utf8');
+    expect(out).toContain('# main config');
+    expect(out).toContain(
+      'dir: repos # local directory\n    host: github.com\n    type: github'
+    );
+    expect(out).not.toContain('work:');
+  });
+
   it('edits a .json config in place', async () => {
     const path = join(dir, 'forgemap.config.json');
     await writeFile(

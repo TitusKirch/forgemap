@@ -7,6 +7,7 @@ export type {
   ForgeType
 } from './schema.ts';
 
+/** @deprecated Use a YAML or JSON config. Run `forgemap config migrate` to convert a module. */
 export function defineForgeMapConfig(
   config: ForgeMapUserConfig
 ): ForgeMapUserConfig {

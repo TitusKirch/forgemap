@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "forgemap configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "root": {
+      "type": "string",
+      "description": "Base directory for cloned repositories."
+    },
+    "defaultForge": {
+      "type": "string",
+      "description": "Forge alias used for unqualified slugs."
+    },
+    "protocol": { "$ref": "#/$defs/protocol" },
+    "forges": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/forge" }
+    }
+  },
+  "$defs": {
+    "protocol": { "enum": ["ssh", "https"] },
+    "forge": {
+      "type": "object",
+      "required": ["type", "host", "dir"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["github", "gitlab", "git", "gitea", "codeberg"] },
+        "host": { "type": "string" },
+        "dir": { "type": "string" },
+        "protocol": { "$ref": "#/$defs/protocol" }
+      }
+    }
+  }
+}

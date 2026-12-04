@@ -94,9 +94,9 @@ describe('forge add', () => {
       'comGithub',
       '--yes'
     ]);
-    const written = await readFile(config, 'utf8');
-    expect(written).toContain("defaultForge: 'gh'");
-    expect(written).toContain('gh: {');
+    const written = await readFile('forgemap.config.yaml', 'utf8');
+    expect(written).toContain('defaultForge: gh');
+    expect(written).toContain('gh:');
   });
 
   it('falls back to the default host for a hosted type', async () => {
@@ -209,7 +209,9 @@ describe('forge add', () => {
       'ssh',
       '--yes'
     ]);
-    expect(await readFile(config, 'utf8')).toContain("protocol: 'ssh'");
+    expect(await readFile('forgemap.config.yaml', 'utf8')).toContain(
+      'protocol: ssh'
+    );
   });
 
   it('rejects a duplicate key', async () => {
@@ -340,7 +342,7 @@ describe('forge add', () => {
 
   it('creates the file given by --config when it does not exist', async () => {
     await mkdir('nested');
-    const target = join('nested', 'forgemap.config.ts');
+    const target = join('nested', 'forgemap.config.yaml');
     await runCli(forgeAddCommand, [
       'gh',
       '--type',
@@ -352,7 +354,7 @@ describe('forge add', () => {
       '--yes'
     ]);
     const written = await readFile(target, 'utf8');
-    expect(written).toContain("defaultForge: 'gh'");
+    expect(written).toContain('defaultForge: gh');
   });
 
   it('prompts for the target file when several configs are in scope', async () => {
@@ -512,13 +514,13 @@ describe('forge add', () => {
       'https',
       '--yes'
     ]);
-    expect(await readFile(config, 'utf8')).toContain("protocol: 'https'");
+    expect(await readFile('forgemap.config.yaml', 'utf8')).toContain(
+      'protocol: https'
+    );
   });
 
   it('fails when the config to create is already there under another extension', async () => {
     await mkdir('nested');
-    // --config names a file that does not exist, so `add` takes the create
-    // path — but writeConfigFile always writes forgemap.config.ts, which does.
     await writeFile(join('nested', 'forgemap.config.ts'), CONFIG);
     const res = await runCli(forgeAddCommand, [
       'work',

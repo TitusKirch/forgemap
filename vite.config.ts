@@ -11,7 +11,15 @@ const nodeBuiltins = new Set([
   ...builtinModules.map((m) => `node:${m}`)
 ]);
 
-const runtimeDeps = ['citty', 'c12', 'defu', 'pathe', 'consola', 'fuse.js'];
+const runtimeDeps = [
+  'citty',
+  'c12',
+  'defu',
+  'pathe',
+  'consola',
+  'fuse.js',
+  'yaml'
+];
 
 const pkg = JSON.parse(
   readFileSync(resolve(__dirname, 'package.json'), 'utf8')

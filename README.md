@@ -33,7 +33,7 @@ That's it. Every repo lands at a predictable `<root>/<forge.dir>/<namespace…>/
 - **📥 Import existing trees** — `forgemap import <path>` adopts a folder already laid out as `<server>/<owner>/<repo>`, reconciles each repo against its git remote (spotting moved or deleted remotes), and derives a config.
 - **🧹 Safe cleanup** — `forgemap cleanup` deletes long-idle clones, `forgemap delete <slug>` drops a single one — both only when it is clean, fully pushed, free of stashed work, and still on its remote, so nothing unbacked-up is ever lost.
 - **🛡️ Preflight validate** — `forgemap validate` checks the config schema and required CLIs before you discover a problem mid-clone.
-- **🧰 Typed config** — `forgemap.config.ts` with `defineForgeMapConfig()`, parent walk-up discovery, and a global fallback.
+- **🧰 YAML and JSON config** — editor support through JSON Schema, parent walk-up discovery, and a global fallback.
 - **🚀 Shell-friendly** — `forgemap shell-init --install` wires up real `forgemap cd <slug>` **and** tab-completion in one step.
 
 ## 📦 Install & run
@@ -45,7 +45,7 @@ That's it. Every repo lands at a predictable `<root>/<forge.dir>/<namespace…>/
 npm install -g forgemap   # or: pnpm add -g forgemap
 
 cd ~/projects                            # the directory that should hold all your repos
-forgemap config init                     # write a starter forgemap.config.ts
+forgemap config init                     # write a starter forgemap.config.yaml
 forgemap shell-init --install            # cd wrapper + completion → your rc file (idempotent)
 source ~/.zshrc                          # re-source once, then it's automatic
 
@@ -135,7 +135,7 @@ All tree output (`status`, `list`, `import`) groups as `forge → owner → repo
 Already have a folder full of repos laid out as `<server>/<owner>/<repo>`? Adopt it without re-cloning:
 
 ```bash
-forgemap import ~/projects                  # reconcile + derive/write forgemap.config.ts
+forgemap import ~/projects                  # reconcile + derive/write forgemap.config.yaml
 forgemap import ~/projects --no-remote-check # offline: folder-vs-origin only (instant)
 forgemap import ~/projects --fix             # move folders / fix origin URLs to match the remote
 forgemap import ~/projects --no-write-config # only report, don't touch the config
@@ -211,7 +211,7 @@ forgemap completion bash             # print the completion script for bash/zsh/
 ### Inspect and edit the config
 
 ```bash
-forgemap config init                 # write a starter forgemap.config.ts
+forgemap config init                 # write a starter forgemap.config.yaml
 forgemap config show                 # print the resolved config + which file it came from
 forgemap forge add work --type gitlab --host gitlab.acme.com --dir comGitlabAcme
 forgemap forge edit work --host gitlab.example.com   # change one field
@@ -241,34 +241,29 @@ This is the only subcommand that talks to the network outside of git: it asks `r
 
 ## ⚙️ Configuration
 
-`forgemap config init` writes a `forgemap.config.ts` like this:
+`forgemap config init` writes `forgemap.config.yaml`. Add entries under `forges` for additional servers.
 
-```ts
-import { defineForgeMapConfig } from 'forgemap/config';
-
-export default defineForgeMapConfig({
-  root: '.',
-  defaultForge: 'github',
-  forges: {
-    github: {
-      type: 'github',          // uses `gh repo clone`
-      host: 'github.com',
-      dir: 'comGithub'
-    },
-    work: {
-      type: 'gitlab',          // uses `glab repo clone`, subgroups included
-      host: 'gitlab.acme.com',
-      dir: 'comGitlabAcme'
-    },
-    other: {
-      type: 'git',             // plain `git clone` — no forge CLI needed
-      host: 'git.example.com',
-      dir: 'comGitExample',
-      protocol: 'ssh'          // optional — clone protocol, see below
-    }
-  }
-});
+```yaml
+# yaml-language-server: $schema=https://github.com/TitusKirch/forgemap/releases/latest/download/forgemap.schema.json
+root: .
+defaultForge: github
+forges:
+  github:
+    type: github
+    host: github.com
+    dir: comGithub
+  work:
+    type: gitlab
+    host: gitlab.acme.com
+    dir: comGitlabAcme
+  other:
+    type: git
+    host: git.example.com
+    dir: comGitExample
+    protocol: ssh
 ```
+
+Discovery accepts `.yaml`, `.yml`, and `.json`. Keep one config file per directory. Existing TS and JS configs are deprecated. Run `forgemap config migrate` for YAML or `forgemap config migrate --format json` for JSON. Migration evaluates the module, verifies that the new file loads with the same values, and saves the original source and comments in a sibling `.bak` file.
 
 The config is discovered by walking **up** from your current directory (so `forgemap cd` works from inside any clone, not just the root), then falling back to a global `$XDG_CONFIG_HOME/forgemap/forgemap.config.*` (i.e. `~/.config/forgemap/`) so commands work from anywhere. Override with `--config <path>` or the `FORGEMAP_CONFIG` env var.
 
@@ -304,7 +299,7 @@ Example with the default config rooted at `~/projects`:
 
 ```
 ~/projects/
-├── forgemap.config.ts
+├── forgemap.config.yaml
 └── comGithub/
     ├── kirchDev/
     │   └── laravel-pbac/

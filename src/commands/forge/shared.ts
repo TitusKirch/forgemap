@@ -58,7 +58,7 @@ export interface TargetFile {
  *  - `--config <path>` always wins (created when it does not exist).
  *  - otherwise discover candidates: one → use it; several with a TTY → present a
  *    select (the final step before confirming); several without a TTY → nearest.
- *  - nothing discovered → a fresh `forgemap.config.ts` in the cwd.
+ *  - nothing discovered → a fresh `forgemap.config.yaml` in the cwd.
  *
  * Returns `null` when the user cancels the select.
  */
@@ -71,7 +71,7 @@ export async function resolveAddTarget(
   }
   const candidates = discoverConfigFiles();
   if (candidates.length === 0) {
-    return { path: join(process.cwd(), 'forgemap.config.ts'), create: true };
+    return { path: join(process.cwd(), 'forgemap.config.yaml'), create: true };
   }
   if (candidates.length === 1 || !interactive()) {
     return { path: candidates[0]!.path, create: false };

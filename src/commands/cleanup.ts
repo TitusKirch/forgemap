@@ -84,7 +84,7 @@ export const cleanupCommand = defineCommand({
     },
     config: {
       type: 'string',
-      description: 'Path to forgemap.config.ts (overrides walk-up discovery)'
+      description: 'Path to the forgemap config (overrides walk-up discovery)'
     }
   },
   async run({ args }) {

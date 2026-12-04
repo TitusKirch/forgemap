@@ -203,11 +203,10 @@ describe('importCommand', () => {
     ghResponses['foo/bar'] = 'foo/bar';
 
     await runImport({ path: dir, format: 'json' });
-    const written = await readFile(join(dir, 'forgemap.config.ts'), 'utf8');
-    expect(written).toContain("dir: 'github.com'");
-    expect(written).toContain("type: 'github'");
-    // A dotted server dir is not a bare identifier — the key must be quoted.
-    expect(written).toContain("'github.com': {");
+    const written = await readFile(join(dir, 'forgemap.config.yaml'), 'utf8');
+    expect(written).toContain('dir: github.com');
+    expect(written).toContain('type: github');
+    expect(written).toContain('github.com:');
   });
 
   // Issue #59: this injects `write-config: false` directly, so it pins the
@@ -219,7 +218,7 @@ describe('importCommand', () => {
     ghResponses['foo/bar'] = 'foo/bar';
 
     await runImport({ path: dir, format: 'json', 'write-config': false });
-    expect(existsSync(join(dir, 'forgemap.config.ts'))).toBe(false);
+    expect(existsSync(join(dir, 'forgemap.config.yaml'))).toBe(false);
   });
 
   it('renders a grouped pretty report with a derived-config section', async () => {
@@ -242,7 +241,7 @@ describe('importCommand', () => {
   it('reports cleanly on an empty tree', async () => {
     const { out } = await runImport({ path: dir, 'write-config': false });
     expect(out).toContain('Scanned');
-    expect(existsSync(join(dir, 'forgemap.config.ts'))).toBe(false);
+    expect(existsSync(join(dir, 'forgemap.config.yaml'))).toBe(false);
   });
 
   it('augments an existing config instead of clobbering it', async () => {
@@ -281,13 +280,13 @@ describe('importCommand', () => {
     it('--no-write-config suppresses the config write', async () => {
       await repoWithRemote();
       await runArgv(['--format', 'json', '--no-write-config']);
-      expect(existsSync(join(dir, 'forgemap.config.ts'))).toBe(false);
+      expect(existsSync(join(dir, 'forgemap.config.yaml'))).toBe(false);
     });
 
     it('writes the config when --no-write-config is omitted', async () => {
       await repoWithRemote();
       await runArgv(['--format', 'json']);
-      expect(existsSync(join(dir, 'forgemap.config.ts'))).toBe(true);
+      expect(existsSync(join(dir, 'forgemap.config.yaml'))).toBe(true);
     });
 
     it('--no-remote-check skips every remote lookup', async () => {

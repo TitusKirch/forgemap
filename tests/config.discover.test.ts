@@ -38,16 +38,11 @@ describe('discoverConfigFiles', () => {
     expect(found.every((c) => c.source === 'walk-up')).toBe(true);
   });
 
-  it('takes only the first basename in a directory', async () => {
+  it('rejects ambiguous config files in the same directory', async () => {
     await writeFile(join(root, 'forgemap.config.ts'), 'export default {}');
     await writeFile(join(root, 'forgemap.config.json'), '{}');
 
-    const found = discoverConfigFiles(root);
-    const inRoot = found.filter((c) =>
-      c.path.startsWith(join(root, 'forgemap'))
-    );
-    expect(inRoot).toHaveLength(1);
-    expect(inRoot[0]!.path).toBe(join(root, 'forgemap.config.ts'));
+    expect(() => discoverConfigFiles(root)).toThrow(/multiple config files/i);
   });
 
   it('appends the global config when present', async () => {

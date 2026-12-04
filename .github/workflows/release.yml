@@ -22,6 +22,22 @@ jobs:
     secrets:
       BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
 
+  upload-schema:
+    name: Upload config schema
+    needs: release-please
+    if: needs.release-please.outputs.release-created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Attach the schema from the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag-name }}
+        run: |
+          gh api --method GET "repos/$GITHUB_REPOSITORY/contents/forgemap.schema.json" -f ref="$TAG" -H 'Accept: application/vnd.github.raw+json' > forgemap.schema.json
+          gh release upload "$TAG" forgemap.schema.json --repo "$GITHUB_REPOSITORY" --clobber
+
   publish-release:
     name: Publish stable release
     needs: release-please

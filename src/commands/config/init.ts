@@ -20,17 +20,17 @@ export const configInitCommand = defineCommand({
   meta: {
     name: 'init',
     description:
-      'Create a forgemap.config.ts in the current (or given) directory'
+      'Create a forgemap.config.yaml in the current (or given) directory'
   },
   args: {
     out: {
       type: 'string',
-      description: 'Directory to write forgemap.config.ts into',
+      description: 'Directory to write forgemap.config.yaml into',
       default: '.'
     },
     force: {
       type: 'boolean',
-      description: 'Overwrite if forgemap.config.ts already exists',
+      description: 'Overwrite if forgemap.config.yaml already exists',
       default: false
     }
   },
@@ -43,7 +43,7 @@ export const configInitCommand = defineCommand({
     if (!result) {
       const target = join(
         resolve(process.cwd(), args.out),
-        'forgemap.config.ts'
+        'forgemap.config.yaml'
       );
       consola.error(`${target} already exists. Use --force to overwrite.`);
       process.exitCode = 1;
