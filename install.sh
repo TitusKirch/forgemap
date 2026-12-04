@@ -82,6 +82,11 @@ main() {
     tar -xzOf "$tmp/$archive" forgemap > "$stage/forgemap"
     chmod 755 "$stage/forgemap"
     [ "$("$stage/forgemap" --version)" = "forgemap $version" ] || die 'Binary reported the wrong version'
+    # A custom --dir has no distinctive layout. Bind its receipt to these exact
+    # bytes by inode, so a later install at the same path cannot inherit it.
+    ln "$stage/forgemap" "$stage/standalone"
+    [ ! -d "$dir/.forgemap-standalone" ] || die 'The receipt path is a directory'
+    mv -f "$stage/standalone" "$dir/.forgemap-standalone"
     mv -f "$stage/forgemap" "$dir/forgemap"
     printf 'Installed %s at %s/forgemap\n' "$version" "$dir"
 }

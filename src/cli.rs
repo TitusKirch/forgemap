@@ -197,6 +197,7 @@ fn shell_init() -> Command {
 fn self_update() -> Command {
     Command::new("self-update").about("Update forgemap itself — detect which package manager owns this install, show its exact command, and ask before running it")
 .arg(flag("check","Only report whether a newer version exists (exit 1 when outdated); never prompt or run"))
+.arg(flag("force","Allow installing an older advertised release"))
 .arg(flag("print","Print just the update command for this install, without a network request"))
 .arg(flag("json","Emit a machine-readable JSON report"))
 .arg(flag("yes","Skip the confirmation and run the update command right away"))

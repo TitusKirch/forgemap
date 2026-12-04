@@ -107,6 +107,7 @@ class SignedStage(unittest.TestCase):
         cmd = ["sh", self.root / "install.sh", "--dir", directory, "--version", self.version]
         subprocess.run(cmd, env=env, check=True)
         self.assertEqual((directory / "forgemap").read_bytes(), self.binary)
+        self.assertTrue((directory / ".forgemap-standalone").samefile(directory / "forgemap"))
         previous = b"previous installation"
         (directory / "forgemap").write_bytes(previous)
         for file in ("SHA256SUMS", f"forgemap-{self.host_target}.tar.gz"):

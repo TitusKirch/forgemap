@@ -5,9 +5,16 @@ mod delete;
 mod git;
 mod import;
 mod inspect;
+mod install;
 mod layout;
 mod moves;
+mod release;
+mod self_update;
 mod shell;
+mod update_check;
+mod update_files;
+mod version;
+const VERSION: &str = env!("FORGEMAP_VERSION");
 use anyhow::{Result, bail};
 use config::{Loaded, flag, strarg};
 fn run() -> Result<()> {
@@ -61,9 +68,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         "completion" | "shell-init" => shell::run(cmd, a),
-        "self-update" => {
-            bail!("Native updates are pending #151. Update this development build with git.")
-        }
+        "self-update" => std::process::exit(self_update::run(a)?),
         "list" => layout::list(&Loaded::load(a)?, a),
         "path" => layout::write_path(
             &layout::locate(
@@ -77,7 +82,16 @@ fn run() -> Result<()> {
     }
 }
 fn main() {
-    if let Err(err) = run() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == update_check::WORKER) {
+        if let Some(ticket) = args.next().and_then(|s| s.into_string().ok()) {
+            update_check::refresh(&ticket);
+        }
+        return;
+    }
+    let result = run();
+    update_check::after_run();
+    if let Err(err) = result {
         eprintln!("{err:#}");
         std::process::exit(1)
     }

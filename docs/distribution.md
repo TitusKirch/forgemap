@@ -25,6 +25,14 @@ After the first native release, choose one of these channels.
 
 GitHub Releases carries the four archives, the configuration schema, installer, five npm tarballs, source crate, `SHA256SUMS`, and detached minisign signatures. Trusted comments bind each signature to its tag, filename and SHA-256. Before making a release public, the workflow also verifies each archive's GitHub build attestation against its name and digest, the tagged commit, `TitusKirch/forgemap/.github/workflows/release.yml`, and a GitHub-hosted runner.
 
+### Updating a native installation
+
+Run `forgemap self-update --check` to look up the version for this installation. Global npm, pnpm, yarn, bun and Volta use the npm registry. Standalone and Cargo installs use GitHub Releases. `--json` reports the owner, blocker, command and version. `--check` and `--json` exit 1 when an update is available.
+
+On a terminal the npm-family prompt offers a standalone install in `~/.local/bin`, an update with the current manager, and cancellation. The switch installs the exact registry version and verifies the signed manifest, archive and executable before removing the managed package. Put the destination on PATH first. With `--yes` the updater keeps the current install method. An unattended update requires `--yes`. A manager must install and report the requested version, including when a release-age policy applies.
+
+`--print` is offline. With a cached target it prints the pinned manager command. With no cached target it prints `forgemap self-update --yes`, which resolves and pins the version when run. Use `--force` to allow a downgrade. A standalone update stages the checked binary beside its destination and renames it into place. A custom `install.sh --dir` includes a hidden hard link identifying the install to the updater.
+
 ## Maintainer prerequisites and outstanding evidence
 
 During the Rust port, `dev` keeps its release-owned npm version and manifest at `0.12.0`. The new crate and its lockfile start at `0.14.0`, the last TypeScript release. The root package keeps `"private": true` after `"type": "module"`, so the normal promotion merges cleanly and retains `main`'s `0.14.0` in both `package.json` and the release manifest. Release-please then advances them for the first native minor. Staging requires the tag and all three versions to agree before preparing any artifacts. The shim and its four platform packages use that exact version.

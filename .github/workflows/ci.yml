@@ -65,3 +65,4 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y minisign
           python3 -m unittest discover -s scripts/distribution -v
+          python3 scripts/parity/update.py

@@ -24,3 +24,5 @@ The notice uses the command that `self-update` reports for the detected installa
 ```text
 ℹ forgemap <latest> is available (you have <current>). Run <command>
 ```
+
+The native CLI includes Volta in the npm family. Its notice names the exact advertised version. The native worker reserves a single advisory lock, `update-check.lock`, and has 120 seconds to claim the attempt. The OS releases the lock when its holder exits. `shell-init` can refresh the cache silently alongside the other shell-facing commands.

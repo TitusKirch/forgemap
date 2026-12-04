@@ -38,7 +38,8 @@ const child = spawnSync(
   join(dirname(manifest), 'bin', 'forgemap'),
   process.argv.slice(2),
   {
-    stdio: 'inherit'
+    stdio: 'inherit',
+    env: { ...process.env, FORGEMAP_NPM_BIN: process.argv[1] }
   }
 );
 if (child.error) fail(child.error.message);
