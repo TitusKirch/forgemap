@@ -109,7 +109,7 @@ fn config_show() -> Command {
 
 fn config_migrate() -> Command {
     Command::new("migrate")
-        .about("Convert an existing TS or JS config and keep the original as a .bak file")
+        .about("Show how to migrate a trusted TS or JS config with forgemap v0.14.0")
         .arg(option("config", "Path to the config to migrate").value_parser(value_parser!(PathBuf)))
         .arg(option("format", "Output format (yaml or json)"))
 }

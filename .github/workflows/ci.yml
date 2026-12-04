@@ -24,12 +24,62 @@ permissions:
 
 jobs:
   check:
-    name: CI
+    name: Repository checks
     uses: kirchDev/workflows/.github/workflows/_ci-check.yml@ef5ac81fb15daa8306e1e18b3b791e5b59e926a6 # v0.21.0
+    with:
+      gate: false
+
+  gate:
+    name: CI / Gate
+    needs: [check, rust, rust-parity, coverage]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require each applicable suite
+        env:
+          CHECK: ${{ needs.check.result }}
+          RUST: ${{ needs.rust.result }}
+          PARITY: ${{ needs.rust-parity.result }}
+          COVERAGE: ${{ needs.coverage.result }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          set -eu
+          test "$PARITY" = success && test "$COVERAGE" = success || exit 1
+          test "$RUST" = success
+          test "$CHECK" = success || { test "$DRAFT" = true && test "$CHECK" = skipped; }
+
+  rust:
+    name: Rust
+    uses: kirchDev/workflows/.github/workflows/_ci-rust.yml@ef5ac81fb15daa8306e1e18b3b791e5b59e926a6 # v0.21.0
+    with:
+      locked: true
+      cargo-deny: false
 
   node:
     name: Node
     uses: kirchDev/workflows/.github/workflows/_ci-node.yml@ef5ac81fb15daa8306e1e18b3b791e5b59e926a6 # v0.21.0
+    with:
+      coverage-artifact: ''
+
+  coverage:
+    name: Rust coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install coverage and fixture tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y minisign
+          rustup component add llvm-tools-preview
+          cargo install --locked --version '=0.9.3' cargo-llvm-cov
+      - run: pnpm test:coverage
 
   rust-parity:
     name: Rust and v0.14.0 fixture parity
@@ -44,13 +94,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Check the native crate
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
       - name: Build both versions and compare the fixture
         shell: bash
         run: |
@@ -65,4 +108,4 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y minisign
           python3 -m unittest discover -s scripts/distribution -v
-          python3 scripts/parity/update.py
+          cargo bench --locked --bench scan -- --test

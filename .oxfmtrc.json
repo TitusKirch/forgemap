@@ -6,13 +6,19 @@
   "printWidth": 80,
   "trailingComma": "none",
   "overrides": [
-    { "files": ["./package.json"], "options": { "sortPackageJson": false } }
+    {
+      "files": ["./package.json"],
+      "options": {
+        "sortPackageJson": false
+      }
+    }
   ],
   "ignorePatterns": [
     "**/node_modules/**",
     "CHANGELOG.md",
     "pnpm-lock.yaml",
     "README.md",
-    "AGENTS.md"
+    "AGENTS.md",
+    "**/target/**"
   ]
 }
