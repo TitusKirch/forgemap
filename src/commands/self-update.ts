@@ -9,13 +9,9 @@ import {
   updateBlocker
 } from '../install/detect.ts';
 import { fetchLatestVersion } from '../install/registry.ts';
-import { isOutdated } from '../install/version.ts';
+import { appVersion, isDevVersion, isOutdated } from '../install/version.ts';
 import { canPrompt } from '../repos/picker.ts';
 import { execInherit } from '../utils/exec.ts';
-
-// Injected at build time by vite's `define` (see vite.config.ts), sourced from
-// package.json's `version` — the same literal `info` and `--version` report.
-declare const __APP_VERSION__: string;
 
 function row(label: string, value: string): string {
   return `  ${colors.dim(label.padEnd(9))} ${value}\n`;
@@ -54,9 +50,13 @@ export const selfUpdateCommand = defineCommand({
   },
   async run({ args }) {
     const install = classifyInstall(resolveBinary(process.argv[1]));
-    const command = install.command ? formatCommand(install.command) : null;
-    const blocker = updateBlocker(install);
-    const current = __APP_VERSION__;
+    const current = appVersion;
+    const devBuild = isDevVersion(current) || install.kind === 'linked';
+    const command =
+      !devBuild && install.command ? formatCommand(install.command) : null;
+    const blocker = isDevVersion(current)
+      ? 'This is a dev build, update it with git'
+      : updateBlocker(install);
 
     // `--print` stays offline on purpose: it answers "what updates this
     // install", which the registry has no say in, and exists to be dropped into
@@ -71,8 +71,12 @@ export const selfUpdateCommand = defineCommand({
       return;
     }
 
-    const { version: latest, error } = await fetchLatestVersion();
-    const outdated = Boolean(latest && isOutdated(current, latest));
+    const { version: latest, error } = devBuild
+      ? { version: null, error: null }
+      : await fetchLatestVersion();
+    const outdated = devBuild
+      ? null
+      : Boolean(latest && isOutdated(current, latest));
 
     if (args.json) {
       process.stdout.write(
@@ -95,7 +99,13 @@ export const selfUpdateCommand = defineCommand({
           2
         )}\n`
       );
-      if (error || outdated) process.exitCode = 1;
+      if (devBuild || error || outdated) process.exitCode = 1;
+      return;
+    }
+
+    if (devBuild) {
+      consola.warn(blocker);
+      process.exitCode = 1;
       return;
     }
 

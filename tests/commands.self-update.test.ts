@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import consola from 'consola';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstallInfo } from '../src/install/detect.ts';
@@ -27,11 +26,11 @@ vi.mock('../src/utils/exec.ts', () => ({ execInherit: execInheritMock }));
 
 import { selfUpdateCommand } from '../src/commands/self-update.ts';
 
-/** The version vite's `define` inlines into the command under test. */
-const { version: CURRENT } = JSON.parse(
-  readFileSync(new URL('../package.json', import.meta.url), 'utf8')
-) as { version: string };
-
+vi.mock('../src/install/version.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/install/version.ts')>()),
+  appVersion: '1.2.3'
+}));
+const CURRENT = '1.2.3';
 const NEWER = '999.0.0';
 
 function installOf(overrides: Partial<InstallInfo> = {}): InstallInfo {
