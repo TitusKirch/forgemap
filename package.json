@@ -2,7 +2,6 @@
   "$schema": "https://www.schemastore.org/package.json",
   "name": "forgemap",
   "version": "0.12.0",
-  "private": true,
   "description": "CLI that manages a local repo layout grouped by git server, organization and repository name.",
   "keywords": [
     "cli",
@@ -28,13 +27,14 @@
     "forgemap": "./dist/bin/forgemap.mjs"
   },
   "type": "module",
+  "private": true,
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch",
     "lint": "oxlint . --deny-warnings",
     "lint:fix": "oxlint . --fix --deny-warnings",
-    "format": "oxfmt --check .",
-    "format:fix": "oxfmt .",
+    "format": "node scripts/order-root-package.mjs && oxfmt --check .",
+    "format:fix": "node scripts/order-root-package.mjs --write && oxfmt .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

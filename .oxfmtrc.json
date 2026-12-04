@@ -5,6 +5,9 @@
   "useTabs": false,
   "printWidth": 80,
   "trailingComma": "none",
+  "overrides": [
+    { "files": ["./package.json"], "options": { "sortPackageJson": false } }
+  ],
   "ignorePatterns": [
     "**/node_modules/**",
     "CHANGELOG.md",
