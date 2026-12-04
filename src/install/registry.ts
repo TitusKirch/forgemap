@@ -1,11 +1,6 @@
-import { PACKAGE_NAME } from './detect.ts';
+import { PACKAGE_NAME, type InstallKind } from './detect.ts';
+import { parseVersion } from './version.ts';
 
-/**
- * The CLI's only outbound HTTP call, and it is reached from `self-update`
- * alone — never from a command that merely reads the disk. Like every other
- * network operation in forgemap it runs under a hard timeout, so an unreachable
- * registry cannot wedge a run.
- */
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 const DEFAULT_TIMEOUT_MS = 5_000;
 
@@ -29,34 +24,55 @@ function timeoutMs(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_TIMEOUT_MS;
 }
 
-/** Ask the registry for the `latest` dist-tag's version. Never throws. */
+export type VersionSource = 'npm' | 'github';
+
+export function versionSource(kind: InstallKind): VersionSource {
+  return ['npm-global', 'pnpm-global', 'yarn-global', 'bun-global'].includes(
+    kind
+  )
+    ? 'npm'
+    : 'github';
+}
+
 export async function fetchLatestVersion(
-  packageName: string = PACKAGE_NAME
+  packageName: string = PACKAGE_NAME,
+  source: VersionSource = 'npm'
 ): Promise<LatestLookup> {
-  const timeout = timeoutMs();
+  const npm = source === 'npm';
+  const provider = npm ? 'the registry' : 'GitHub Releases';
+  const url = npm
+    ? `${registryBase()}/${packageName}/latest`
+    : 'https://api.github.com/repos/TitusKirch/forgemap/releases/latest';
+  const timeout = npm ? timeoutMs() : DEFAULT_TIMEOUT_MS;
   try {
-    const response = await fetch(`${registryBase()}/${packageName}/latest`, {
+    const response = await fetch(url, {
       signal: AbortSignal.timeout(timeout),
       headers: { accept: 'application/json' }
     });
-    if (!response.ok) {
+    if (!response.ok)
       return {
         version: null,
-        error: `the registry responded ${response.status}`
+        error: `${provider} responded ${response.status}`
       };
-    }
-    const body = (await response.json()) as { version?: unknown };
-    if (typeof body.version !== 'string') {
-      return { version: null, error: 'the registry answer carried no version' };
-    }
-    return { version: body.version, error: null };
+    const body = (await response.json()) as {
+      version?: unknown;
+      tag_name?: unknown;
+    };
+    const value = npm ? body?.version : body?.tag_name;
+    if (
+      typeof value !== 'string' ||
+      value !== value.trim() ||
+      !parseVersion(value)
+    )
+      return { version: null, error: `${provider} answer carried no version` };
+    return { version: value.replace(/^v/, ''), error: null };
   } catch (error) {
     const failure = error as Error;
     return {
       version: null,
       error:
         failure.name === 'TimeoutError'
-          ? `the registry did not answer within ${timeout} ms`
+          ? `${provider} did not answer within ${timeout} ms`
           : failure.message
     };
   }

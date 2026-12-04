@@ -23,6 +23,7 @@ import {
 } from '../src/repos/evaluate.ts';
 
 const NONE: GateOverrides = {
+  includeWorktrees: false,
   includeDirty: false,
   includeUnpushed: false,
   includeStashed: false
@@ -42,6 +43,7 @@ function evaluation(state: Partial<RepoEvaluation> = {}): RepoEvaluation {
     owner: 'foo',
     name: 'bar',
     lastCommitUnix: 0,
+    worktrees: [],
     dirty: false,
     unpushed: false,
     stashes: 0,

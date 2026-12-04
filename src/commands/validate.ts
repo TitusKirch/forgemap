@@ -227,7 +227,7 @@ export const validateCommand = defineCommand({
     },
     config: {
       type: 'string',
-      description: 'Path to forgemap.config.ts (overrides walk-up discovery)'
+      description: 'Path to the forgemap config (overrides walk-up discovery)'
     }
   },
   async run({ args }) {
@@ -257,7 +257,7 @@ export const validateCommand = defineCommand({
     }
     if (!loaded.configFile) {
       consola.warn(
-        'No forgemap.config.ts found — using built-in defaults. Run `forgemap config init` to materialize one.'
+        'No forgemap config found — using built-in defaults. Run `forgemap config init` to materialize one.'
       );
     }
   }

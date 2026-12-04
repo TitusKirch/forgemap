@@ -1,3 +1,4 @@
+import { appVersion } from '../install/version.ts';
 import { defineCommand } from 'citty';
 import { colors } from 'consola/utils';
 import { dirname } from 'pathe';
@@ -11,11 +12,6 @@ import {
   resolveBinary
 } from '../install/detect.ts';
 import { resolveRoot } from '../utils/path.ts';
-
-// Injected at build time by vite's `define` (see vite.config.ts), sourced from
-// package.json's `version`. Read it the same way `cli.ts` does rather than
-// re-inventing a drift-prone literal.
-declare const __APP_VERSION__: string;
 
 interface ForgeInfo {
   name: string;
@@ -134,13 +130,13 @@ export const infoCommand = defineCommand({
     },
     config: {
       type: 'string',
-      description: 'Path to forgemap.config.ts (overrides walk-up discovery)'
+      description: 'Path to the forgemap config (overrides walk-up discovery)'
     }
   },
   async run({ args }) {
     const binary = resolveBinary(process.argv[1]);
     const info: Info = {
-      version: __APP_VERSION__,
+      version: appVersion,
       build: detectBuild(binary.resolved),
       binary,
       node: process.version,

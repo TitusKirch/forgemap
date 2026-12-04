@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import {
   mkdir,
   mkdtemp,
@@ -22,9 +21,7 @@ vi.mock('../src/config/load.ts', () => ({
 
 import { __test, infoCommand } from '../src/commands/info.ts';
 
-const pkg = JSON.parse(
-  readFileSync(new URL('../package.json', import.meta.url), 'utf8')
-) as { version: string };
+declare const __APP_VERSION__: string;
 
 function loadedWith(overrides: Record<string, unknown> = {}) {
   return {
@@ -61,7 +58,7 @@ describe('infoCommand', () => {
     const parsed = JSON.parse(out);
 
     // Version comes from the build-time injected __APP_VERSION__, not a literal.
-    expect(parsed.version).toBe(pkg.version);
+    expect(parsed.version).toBe(__APP_VERSION__);
     expect(parsed.node).toBe(process.version);
     expect(parsed.config.source).toBe('walk-up');
     expect(parsed.config.file).toBe('/tmp/fake/forgemap.config.ts');
@@ -83,7 +80,7 @@ describe('infoCommand', () => {
     const { out, exit } = await runCli(infoCommand, []);
     expect(exit).toBeUndefined();
     expect(out).toContain('forgemap');
-    expect(out).toContain(`v${pkg.version}`);
+    expect(out).toContain(`v${__APP_VERSION__}`);
     expect(out).toContain(process.version);
     expect(out).toContain('config');
     expect(out).toContain('walk-up from cwd');
@@ -112,7 +109,7 @@ describe('infoCommand', () => {
     const parsed = JSON.parse(out);
     expect(parsed.config.source).toBe('default');
     expect(parsed.config.file).toBeNull();
-    expect(parsed.version).toBe(pkg.version);
+    expect(parsed.version).toBe(__APP_VERSION__);
   });
 
   it('shows "none" for the config file in the pretty report when absent', async () => {
@@ -132,7 +129,7 @@ describe('infoCommand', () => {
     // Never fails the command: version/node/binary must still be reported.
     expect(exit).toBeUndefined();
     const parsed = JSON.parse(out);
-    expect(parsed.version).toBe(pkg.version);
+    expect(parsed.version).toBe(__APP_VERSION__);
     expect(parsed.node).toBe(process.version);
     expect(parsed.config.source).toBe('error');
     expect(parsed.config.error).toContain('boom');

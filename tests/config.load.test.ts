@@ -23,6 +23,20 @@ describe('loadForgeMapConfig', () => {
     delete process.env.FORGEMAP_CONFIG;
   });
 
+  it.each(['yaml', 'yml'])(
+    'loads a .%s config without merging the default forges',
+    async (ext) => {
+      const file = join(dir, 'forgemap.config.' + ext);
+      await writeFile(
+        file,
+        'root: projects\ndefaultForge: work\nforges:\n  work: {type: git, host: example.com, dir: work}\n'
+      );
+      const loaded = await loadForgeMapConfig({ cwd: dir });
+      expect(loaded.configFile).toBe(file);
+      expect(Object.keys(loaded.config.forges)).toEqual(['work']);
+    }
+  );
+
   it('returns defaults when no config file present', async () => {
     const loaded = await loadForgeMapConfig({ cwd: dir });
     expect(loaded.config.defaultForge).toBe('github');

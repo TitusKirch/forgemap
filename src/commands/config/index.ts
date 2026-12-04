@@ -1,3 +1,4 @@
+import { configMigrateCommand } from './migrate.ts';
 import { defineCommand } from 'citty';
 import { configInitCommand } from './init.ts';
 import { configShowCommand } from './show.ts';
@@ -9,6 +10,7 @@ export const configCommand = defineCommand({
   },
   subCommands: {
     init: configInitCommand,
+    migrate: configMigrateCommand,
     show: configShowCommand
   }
 });

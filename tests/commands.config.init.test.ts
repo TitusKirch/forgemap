@@ -34,25 +34,25 @@ describe('configInitCommand', () => {
     process.exitCode = undefined;
   });
 
-  it('writes a forgemap.config.ts with sensible defaults', async () => {
+  it('writes a forgemap.config.yaml with sensible defaults', async () => {
     await runInit({});
-    const written = await readFile(join(dir, 'forgemap.config.ts'), 'utf8');
-    expect(written).toContain("defaultForge: 'github'");
-    expect(written).toContain("dir: 'comGithub'");
+    const written = await readFile(join(dir, 'forgemap.config.yaml'), 'utf8');
+    expect(written).toContain('defaultForge: github');
+    expect(written).toContain('dir: comGithub');
   });
 
   it('refuses to overwrite an existing file without --force', async () => {
-    await writeFile(join(dir, 'forgemap.config.ts'), 'existing', 'utf8');
+    await writeFile(join(dir, 'forgemap.config.yaml'), 'existing', 'utf8');
     await runInit({});
     expect(process.exitCode).toBe(1);
-    const after = await readFile(join(dir, 'forgemap.config.ts'), 'utf8');
+    const after = await readFile(join(dir, 'forgemap.config.yaml'), 'utf8');
     expect(after).toBe('existing');
   });
 
   it('overwrites with --force', async () => {
-    await writeFile(join(dir, 'forgemap.config.ts'), 'existing', 'utf8');
+    await writeFile(join(dir, 'forgemap.config.yaml'), 'existing', 'utf8');
     await runInit({ force: true });
-    const after = await readFile(join(dir, 'forgemap.config.ts'), 'utf8');
+    const after = await readFile(join(dir, 'forgemap.config.yaml'), 'utf8');
     expect(after).toContain('defaultForge');
   });
 });

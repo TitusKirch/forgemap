@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { resolve } from 'node:path';
@@ -10,18 +11,49 @@ const nodeBuiltins = new Set([
   ...builtinModules.map((m) => `node:${m}`)
 ]);
 
-const runtimeDeps = ['citty', 'c12', 'defu', 'pathe', 'consola', 'fuse.js'];
+const runtimeDeps = [
+  'citty',
+  'c12',
+  'defu',
+  'pathe',
+  'consola',
+  'fuse.js',
+  'yaml'
+];
 
-// Read the version straight from package.json at build time and inline it via
-// `define` below. release-please owns package.json's `version`, so the CLI's
-// `--version` output and help header never drift from the published release.
 const pkg = JSON.parse(
   readFileSync(resolve(__dirname, 'package.json'), 'utf8')
 ) as { version: string };
 
+function buildVersion(version: string): string {
+  function git(...args: string[]) {
+    return execFileSync('git', args, {
+      cwd: __dirname,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+  }
+  try {
+    if (resolve(git('rev-parse', '--show-toplevel')) !== __dirname)
+      return version;
+    const tags = git(
+      'tag',
+      '--points-at',
+      'HEAD',
+      '--list',
+      version,
+      `v${version}`
+    );
+    if (tags) return version;
+    return `${version}-dev.${git('rev-list', '--count', 'HEAD')}+${git('rev-parse', '--short', 'HEAD')}`;
+  } catch {
+    return version;
+  }
+}
+
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version)
+    __APP_VERSION__: JSON.stringify(buildVersion(pkg.version))
   },
   build: {
     target: 'node24',

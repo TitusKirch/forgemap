@@ -14,12 +14,18 @@ const pkg = JSON.parse(
 describe('rootCommand meta', () => {
   // Guards TitusKirch/forgemap#68: citty answers `--version`/`-v` from
   // `meta.version` and the help header renders `(forgemap v<version>)` from it.
-  // The value is injected from package.json at build time (vite `define`), so it
-  // must match package.json rather than a hand-copied literal that would drift.
+  // Untagged builds append the commit count and abbreviated SHA to that version.
   it('carries the package version, injected at build time', () => {
     const meta = rootCommand.meta as { version?: string };
 
-    expect(meta.version).toBe(pkg.version);
+    const devPrefix = `${pkg.version}-dev.`;
+    if (meta.version?.startsWith(devPrefix)) {
+      expect(meta.version.slice(devPrefix.length)).toMatch(
+        /^\d+\+[0-9a-f]{4,}$/
+      );
+    } else {
+      expect(meta.version).toBe(pkg.version);
+    }
   });
 });
 

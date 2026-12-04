@@ -12,9 +12,10 @@ import {
   localBlocker,
   localGateOverride,
   pruneEmptyDirs,
-  remoteBlocker
+  remoteBlocker,
+  worktreeDetails
 } from '../repos/evaluate.ts';
-import { getUnpushedBranches } from '../repos/git.ts';
+import { getUnpushedBranches, removeExternalWorktrees } from '../repos/git.ts';
 import type { ScannedRepo } from '../repos/scan.ts';
 import { parseSlug } from '../slug/parse.ts';
 import { resolveSlug } from '../slug/resolve.ts';
@@ -42,6 +43,11 @@ export const deleteCommand = defineCommand({
       description: 'Skip the interactive confirmation (deletes immediately)',
       default: false
     },
+    'include-worktrees': {
+      type: 'boolean',
+      description: 'Also remove linked worktrees outside the repo directory',
+      default: false
+    },
     'include-dirty': {
       type: 'boolean',
       description:
@@ -62,7 +68,7 @@ export const deleteCommand = defineCommand({
     },
     config: {
       type: 'string',
-      description: 'Path to forgemap.config.ts (overrides walk-up discovery)'
+      description: 'Path to the forgemap config (overrides walk-up discovery)'
     }
   },
   async run({ args }) {
@@ -122,8 +128,7 @@ export const deleteCommand = defineCommand({
     const unpushedBranches = evaluation.unpushed
       ? await getUnpushedBranches(repo.localPath)
       : [];
-    const losses: string[] = [];
-    if (evaluation.dirty) losses.push('uncommitted changes');
+    const losses = worktreeDetails(evaluation.worktrees);
     if (evaluation.unpushed) {
       losses.push(
         unpushedBranches.length > 0
@@ -156,6 +161,7 @@ export const deleteCommand = defineCommand({
     }
 
     const localReason = localBlocker(evaluation, {
+      includeWorktrees: Boolean(args['include-worktrees']),
       includeDirty: Boolean(args['include-dirty']),
       includeUnpushed: Boolean(args['include-unpushed']),
       includeStashed: Boolean(args['include-stashed'])
@@ -194,6 +200,16 @@ export const deleteCommand = defineCommand({
       return;
     }
 
+    const removalError = await removeExternalWorktrees(
+      repo.localPath,
+      evaluation.worktrees,
+      args['include-dirty']
+    );
+    if (removalError) {
+      consola.error(`Kept ${repo.localPath}. ${removalError}`);
+      process.exitCode = 1;
+      return;
+    }
     await rm(repo.localPath, { recursive: true, force: true });
     await removeCachedRepo(
       { config: loaded.config, configDir },

@@ -11,17 +11,30 @@ const CONFIG_BASENAMES = [
   'forgemap.config.js',
   'forgemap.config.mjs',
   'forgemap.config.cjs',
-  'forgemap.config.json'
+  'forgemap.config.json',
+  'forgemap.config.yaml',
+  'forgemap.config.yml'
 ];
+
+export function findConfigIn(dir: string): string | undefined {
+  const files = CONFIG_BASENAMES.map((name) => join(dir, name)).filter((path) =>
+    existsSync(path)
+  );
+  if (files.length > 1)
+    throw new Error(`Multiple config files in ${dir}: ${files.join(', ')}`);
+  return files[0];
+}
+
+export function isModuleConfig(path: string): boolean {
+  return /\.[cm]?[jt]s$/.test(path);
+}
 
 /** Walk up from `start` to the filesystem root looking for a forgemap config. */
 function findConfigUp(start: string): string | undefined {
   let dir = resolve(start);
   for (;;) {
-    for (const base of CONFIG_BASENAMES) {
-      const candidate = join(dir, base);
-      if (existsSync(candidate)) return candidate;
-    }
+    const found = findConfigIn(dir);
+    if (found) return found;
     const parent = dirname(dir);
     if (parent === dir) return undefined;
     dir = parent;
@@ -31,12 +44,7 @@ function findConfigUp(start: string): string | undefined {
 /** Fallback config under $XDG_CONFIG_HOME/forgemap (or ~/.config/forgemap). */
 function findGlobalConfig(): string | undefined {
   const base = process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
-  const dir = join(base, 'forgemap');
-  for (const baseName of CONFIG_BASENAMES) {
-    const candidate = join(dir, baseName);
-    if (existsSync(candidate)) return candidate;
-  }
-  return undefined;
+  return findConfigIn(join(base, 'forgemap'));
 }
 
 export interface ConfigFileCandidate {
@@ -48,7 +56,7 @@ export interface ConfigFileCandidate {
 /**
  * Every `forgemap.config.*` a change could be written to, in resolution order:
  * one per directory walking up from `start` (nearest first, mirroring the
- * loader's first-basename-wins rule), then the global config. Used by the
+ * loader's walk-up order), then the global config. Used by the
  * `forge` command to let the user pick a target when more than one exists.
  */
 export function discoverConfigFiles(
@@ -58,13 +66,10 @@ export function discoverConfigFiles(
   const seen = new Set<string>();
   let dir = resolve(start);
   for (;;) {
-    for (const base of CONFIG_BASENAMES) {
-      const candidate = join(dir, base);
-      if (existsSync(candidate)) {
-        seen.add(candidate);
-        found.push({ path: candidate, source: 'walk-up' });
-        break;
-      }
+    const candidate = findConfigIn(dir);
+    if (candidate) {
+      seen.add(candidate);
+      found.push({ path: candidate, source: 'walk-up' });
     }
     const parent = dirname(dir);
     if (parent === dir) break;
@@ -145,6 +150,8 @@ export async function loadForgeMapConfig(
   if (explicit) explicit = resolve(startDir, explicit);
   const cwd = explicit ? dirname(explicit) : startDir;
 
+  if (explicit && (source === 'flag' || source === 'env')) findConfigIn(cwd);
+
   // No `defaults:` here — c12 would deep-merge them into the user
   // config (forges in particular), which surfaces the built-in github
   // forge in every custom layout. We apply defaults below ourselves,
@@ -178,6 +185,15 @@ export async function loadForgeMapConfig(
   const resolvedFile =
     source === 'default' ? undefined : configFile || undefined;
 
+  if (
+    resolvedFile &&
+    existsSync(resolvedFile) &&
+    isModuleConfig(resolvedFile)
+  ) {
+    process.stderr.write(
+      'TS/JS configs are deprecated. Run `forgemap config migrate` to convert yours.\n'
+    );
+  }
   return {
     config: merged,
     configFile: resolvedFile,

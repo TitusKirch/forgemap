@@ -8,14 +8,10 @@ import {
   resolveBinary,
   updateBlocker
 } from '../install/detect.ts';
-import { fetchLatestVersion } from '../install/registry.ts';
-import { isOutdated } from '../install/version.ts';
+import { fetchLatestVersion, versionSource } from '../install/registry.ts';
+import { appVersion, isDevVersion, isOutdated } from '../install/version.ts';
 import { canPrompt } from '../repos/picker.ts';
 import { execInherit } from '../utils/exec.ts';
-
-// Injected at build time by vite's `define` (see vite.config.ts), sourced from
-// package.json's `version` — the same literal `info` and `--version` report.
-declare const __APP_VERSION__: string;
 
 function row(label: string, value: string): string {
   return `  ${colors.dim(label.padEnd(9))} ${value}\n`;
@@ -37,7 +33,7 @@ export const selfUpdateCommand = defineCommand({
     print: {
       type: 'boolean',
       description:
-        'Print just the update command for this install, without asking the registry',
+        'Print just the update command for this install, without a network request',
       default: false
     },
     json: {
@@ -54,9 +50,15 @@ export const selfUpdateCommand = defineCommand({
   },
   async run({ args }) {
     const install = classifyInstall(resolveBinary(process.argv[1]));
-    const command = install.command ? formatCommand(install.command) : null;
-    const blocker = updateBlocker(install);
-    const current = __APP_VERSION__;
+    const current = appVersion;
+    const source = versionSource(install.kind);
+    const provider = source === 'npm' ? 'registry' : 'GitHub Releases';
+    const devBuild = isDevVersion(current) || install.kind === 'linked';
+    const command =
+      !devBuild && install.command ? formatCommand(install.command) : null;
+    const blocker = isDevVersion(current)
+      ? 'This is a dev build, update it with git'
+      : updateBlocker(install);
 
     // `--print` stays offline on purpose: it answers "what updates this
     // install", which the registry has no say in, and exists to be dropped into
@@ -71,8 +73,12 @@ export const selfUpdateCommand = defineCommand({
       return;
     }
 
-    const { version: latest, error } = await fetchLatestVersion();
-    const outdated = Boolean(latest && isOutdated(current, latest));
+    const { version: latest, error } = devBuild
+      ? { version: null, error: null }
+      : await fetchLatestVersion(PACKAGE_NAME, source);
+    const outdated = devBuild
+      ? null
+      : Boolean(latest && isOutdated(current, latest));
 
     if (args.json) {
       process.stdout.write(
@@ -95,13 +101,19 @@ export const selfUpdateCommand = defineCommand({
           2
         )}\n`
       );
-      if (error || outdated) process.exitCode = 1;
+      if (devBuild || error || outdated) process.exitCode = 1;
+      return;
+    }
+
+    if (devBuild) {
+      consola.warn(blocker);
+      process.exitCode = 1;
       return;
     }
 
     if (error) {
       consola.error(
-        `Could not ask the registry for the latest version — ${error}.`
+        `Could not check the latest version (${provider}) — ${error}.`
       );
       if (command) {
         consola.info(`Update it yourself with: ${colors.cyan(command)}`);
@@ -114,7 +126,7 @@ export const selfUpdateCommand = defineCommand({
       // A version *ahead* of the registry is normal on a dev build, so name the
       // registry's answer instead of implying the two agree.
       const trailer =
-        latest && latest !== current ? ` (registry latest: v${latest})` : '';
+        latest && latest !== current ? ` (${provider} latest: v${latest})` : '';
       consola.success(
         `forgemap ${colors.cyan(`v${current}`)} is up to date${trailer}.`
       );

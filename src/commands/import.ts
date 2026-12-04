@@ -3,9 +3,10 @@ import { mkdir, rename, stat } from 'node:fs/promises';
 import { defineCommand } from 'citty';
 import consola from 'consola';
 import { colors, formatTree } from 'consola/utils';
-import { dirname, join, resolve } from 'pathe';
-import { loadForgeMapConfig } from '../config/load.ts';
+import { dirname, resolve } from 'pathe';
+import { findConfigIn, loadForgeMapConfig } from '../config/load.ts';
 import type { ForgeConfig, ForgeMapConfig } from '../config/schema.ts';
+import { mutateConfigFile } from '../config/mutate.ts';
 import { writeConfigFile } from '../config/write.ts';
 import { scanReposCached } from '../repos/cache.ts';
 import { setOriginUrl } from '../repos/git.ts';
@@ -176,7 +177,7 @@ export const importCommand = defineCommand({
     'write-config': {
       type: 'boolean',
       description:
-        'Write/augment forgemap.config.ts from the derived structure',
+        'Write a YAML config or augment the existing config from the derived structure',
       default: true
     },
     out: {
@@ -296,9 +297,9 @@ export const importCommand = defineCommand({
 
     const outDir = args.out ? resolve(process.cwd(), args.out) : path;
     const writableRoot = outDir === path ? '.' : path;
-    const target = join(outDir, 'forgemap.config.ts');
+    const target = findConfigIn(outDir);
 
-    if (existsSync(target) && !args.force) {
+    if (target && !args.force) {
       const loaded = await loadForgeMapConfig({ configFile: target });
       const { merged, conflicts } = augmentConfig(
         loaded.config,
@@ -309,7 +310,12 @@ export const importCommand = defineCommand({
           `forge "${name}" already exists with a different host — left untouched`
         );
       }
-      await writeConfigFile(merged, { outDir, force: true });
+      await mutateConfigFile(target, (config) => {
+        if (!config.forges) config.forges = {};
+        for (const [key, forge] of Object.entries(merged.forges)) {
+          if (!(key in config.forges)) config.forges[key] = forge;
+        }
+      });
       consola.success(`Augmented ${target}`);
     } else {
       const written = await writeConfigFile(

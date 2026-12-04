@@ -199,6 +199,9 @@ importers:
       pathe:
         specifier: ^2.0.3
         version: 2.0.3
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
     devDependencies:
       '@commitlint/cli':
         specifier: ^21.2.4

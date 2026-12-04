@@ -162,13 +162,16 @@ export const forgeAddCommand = defineCommand({
 
     // ---- apply ----
     if (target.create) {
+      if (!/\.ya?ml$/.test(target.path))
+        return fail('New configs use YAML. Choose a .yaml or .yml path.');
       const config: ForgeMapConfig = {
         root: loaded.config.root,
         defaultForge: key,
         forges: { [key]: forge }
       };
       const written = await writeConfigFile(config, {
-        outDir: dirname(target.path)
+        outDir: dirname(target.path),
+        path: target.path
       });
       if (!written) return fail(`${target.path} already exists.`);
       consola.success(`Added forge "${key}" — wrote ${written.path}`);

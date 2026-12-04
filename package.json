@@ -70,7 +70,8 @@
     "defu": "^6.1.7",
     "fuse.js": "^7.5.0",
     "magicast": "^0.5.5",
-    "pathe": "^2.0.3"
+    "pathe": "^2.0.3",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",

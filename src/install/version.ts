@@ -1,3 +1,6 @@
+declare const __APP_VERSION__: string;
+export const appVersion = __APP_VERSION__;
+
 /**
  * Just enough semver to answer "is the installed version behind the registry's
  * `latest`" — the only question asked of it, which is why this is ~30 lines
@@ -14,6 +17,10 @@ interface Parsed {
 
 const SEMVER =
   /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+export function isDevVersion(version: string): boolean {
+  return /-dev\.\d+\+[0-9a-f]+$/.test(version);
+}
 
 export function parseVersion(version: string): Parsed | null {
   const match = SEMVER.exec(version.trim());
