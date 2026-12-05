@@ -95,6 +95,8 @@ Create defaults to private and clones into the configured layout. See the [colle
 ### Clone & jump
 
 ```bash
+forgemap clone                          # pick accessible, uncloned repos
+forgemap clone --forge github --owned --all --yes
 forgemap clone kirchDev/laravel-pbac     # default forge
 forgemap clone github:kirchDev/forgemap
 forgemap clone https://github.com/foo/bar

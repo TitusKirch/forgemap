@@ -3,6 +3,7 @@ mod cli;
 mod create;
 use forgemap::config;
 mod delete;
+mod discovery;
 mod git;
 mod import;
 mod inspect;

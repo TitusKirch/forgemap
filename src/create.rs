@@ -226,7 +226,7 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     }
     eprintln!("Created {}", repo.qualified());
     if !flag(a, "no-clone") {
-        git::clone_one(ctx, input, None, true).with_context(|| {
+        git::clone_one(ctx, input, None, git::CloneMode::Single).with_context(|| {
             format!(
                 "Repository created. To finish cloning, run forgemap clone {}",
                 repo.qualified()

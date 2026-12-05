@@ -265,7 +265,14 @@ fn alias_prefix(input: &str) -> Result<String> {
         Ok(format!("{authority}:"))
     }
 }
-pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, single: bool) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CloneMode {
+    Single,
+    Batch,
+    Discovery,
+}
+
+pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, mode: CloneMode) -> Result<()> {
     let parsed = layout::parse(s)?;
     let r = parsed.resolve(ctx)?;
     let f = &ctx.cfg.forges[&r.forge];
@@ -277,7 +284,12 @@ pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, single: bool) ->
         "--https cannot be used with an SSH alias"
     );
     if r.path.exists() {
-        if single {
+        ensure!(
+            mode != CloneMode::Discovery || r.path.join(".git").symlink_metadata().is_ok(),
+            "Clone destination is occupied: {}",
+            r.path.display()
+        );
+        if mode == CloneMode::Single {
             write_clone_path(ctx, &r)?;
         }
         eprintln!("Already cloned at {}", r.path.display());
@@ -323,7 +335,7 @@ pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, single: bool) ->
     }
     layout::invalidate()?;
     eprintln!("Cloned {}", r.qualified());
-    if single {
+    if mode == CloneMode::Single {
         write_clone_path(ctx, &r)?;
     }
     Ok(())
@@ -331,17 +343,34 @@ pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, single: bool) ->
 
 pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let mut failed = 0;
-    let slugs = a.get_many::<String>("slug").unwrap();
-    let single = slugs.len() == 1;
+    let (slugs, mode, incomplete) = match a.get_many::<String>("slug") {
+        Some(slugs) => {
+            let mode = if slugs.len() == 1 {
+                CloneMode::Single
+            } else {
+                CloneMode::Batch
+            };
+            (slugs.cloned().collect(), mode, false)
+        }
+        None => {
+            let (slugs, incomplete) = crate::discovery::select(ctx, a)?;
+            (slugs, CloneMode::Discovery, incomplete)
+        }
+    };
     let protocol = ["https", "ssh"].into_iter().find(|p| flag(a, p));
-    for s in slugs {
-        let res = clone_one(ctx, s, protocol, single);
+    for s in &slugs {
+        let res = clone_one(ctx, s, protocol, mode);
         if let Err(e) = res {
-            eprintln!("{e}");
+            if mode == CloneMode::Discovery {
+                eprintln!("{s}: {e}");
+            } else {
+                eprintln!("{e}");
+            }
             failed += 1
         }
     }
     ensure!(failed == 0, "{failed} clone(s) failed");
+    ensure!(!incomplete, "Repository discovery was incomplete");
     Ok(())
 }
 fn dirty(path: &Path) -> Result<bool> {

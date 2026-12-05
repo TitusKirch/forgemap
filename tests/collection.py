@@ -1235,6 +1235,233 @@ git init -q "$4" && git -C "$4" remote add origin "$3"
         self.assertEqual(self.git(outside, "config", "user.name"), "Team")
         self.assertIn("team", self.cli("profile", "show", cwd=outside).stdout)
 
+    def test_clone_discovery_requires_a_picker_or_explicit_batch_consent(self):
+        (self.root / "forgemap.config.json").write_text("{}")
+        self.tool("gh", "touch listed; exit 1")
+        self.assertIn("--all", self.cli("clone", code=1).stderr)
+        self.assertIn("--yes", self.cli("clone", "--all", code=1).stderr)
+        self.assertFalse((self.root / "listed").exists())
+
+    def test_clone_discovers_paginated_repositories_missing_from_the_layout(self):
+        config = {
+            "defaultForge": "hub",
+            "forges": {
+                "hub": {"type": "github", "host": "hub.example", "dir": "github"},
+                "lab": {"type": "gitlab", "host": "lab.example", "dir": "gitlab"},
+                "plain": {"type": "git", "host": "git.example", "dir": "git"},
+            },
+        }
+        (self.root / "forgemap.config.json").write_text(json.dumps(config))
+        self.repo("github/team/here")
+        self.tool(
+            "gh",
+            """test "$GH_HOST" = hub.example || exit 1
+if [ "$1" = api ]; then
+  case "$*" in *--paginate*) ;; *) exit 1 ;; esac
+  case "$*" in *user/repos*) ;; *) exit 1 ;; esac
+  echo '[{"full_name":"team/here","archived":false,"fork":false},{"full_name":"team/old","archived":true,"fork":false}]'
+  echo '[{"full_name":"team/core","archived":false,"fork":true}]'
+else
+  echo "$3" >> cloned
+fi""",
+        )
+        self.tool(
+            "glab",
+            """test "$GITLAB_HOST" = lab.example || exit 1
+if [ "$1" = api ]; then
+  case "$*" in *membership=true*) ;; *) exit 1 ;; esac
+  case "$*" in *--paginate*) ;; *) exit 1 ;; esac
+  echo '[{"path_with_namespace":"group/sub/new","archived":false}]'
+else
+  echo "$3" >> cloned
+fi""",
+        )
+        result = self.cli("clone", "--all", "--yes")
+        self.assertEqual(result.stdout, "")
+        self.assertIn("2", result.stderr)
+        self.assertIn("hub:team/core (fork)", result.stderr)
+        self.assertEqual(
+            (self.root / "cloned").read_text().splitlines(),
+            ["team/core", "group/sub/new"],
+        )
+        (self.root / "cloned").unlink()
+        result = self.cli(
+            "clone",
+            "--forge",
+            "hub",
+            "--filter",
+            "old",
+            "--archived",
+            "--no-forks",
+            "--all",
+            "--yes",
+        )
+        self.assertEqual(result.stdout, "")
+        self.assertEqual((self.root / "cloned").read_text().splitlines(), ["team/old"])
+        (self.root / "cloned").unlink()
+        self.cli(
+            "clone", "--forge", "lab", "--namespace", "group/sub", "--all", "--yes"
+        )
+        self.assertEqual(
+            (self.root / "cloned").read_text().splitlines(), ["group/sub/new"]
+        )
+        (self.root / "cloned").unlink()
+        self.cli("clone", "--namespace", "team", "--no-forks", "--all", "--yes")
+        self.assertFalse((self.root / "cloned").exists())
+
+    def test_clone_discovery_continues_after_listing_and_clone_failures(self):
+        (self.root / "forgemap.config.json").write_text(
+            json.dumps(
+                {
+                    "defaultForge": "lab",
+                    "forges": {
+                        "lab": {
+                            "type": "gitlab",
+                            "host": "lab.example",
+                            "dir": "gitlab",
+                        },
+                        "hub": {
+                            "type": "github",
+                            "host": "hub.example",
+                            "dir": "github",
+                        },
+                        "plain": {"type": "git", "host": "git.example", "dir": "git"},
+                    },
+                }
+            )
+        )
+        self.tool("glab", "echo '403 forbidden' >&2; exit 1")
+        self.tool(
+            "gh",
+            """if [ "$1" = api ]; then
+  case "$*" in *affiliation=owner*) ;; *) exit 1 ;; esac
+  echo '[{"full_name":"me/fail","archived":false},{"full_name":"me/ok","archived":false}]'
+else
+  echo "$3" >> cloned
+  test "$3" = me/ok
+fi""",
+        )
+        out = self.cli("clone", "--owned", "--all", "--yes", code=1)
+        self.assertIn("lab", out.stderr)
+        self.assertIn("403 forbidden", out.stderr)
+        self.assertIn("glab auth login --hostname lab.example", out.stderr)
+        self.assertIn("1 clone(s) failed", out.stderr)
+        self.assertIn("me/fail", out.stderr)
+        self.assertEqual(
+            (self.root / "cloned").read_text().splitlines(), ["me/fail", "me/ok"]
+        )
+        self.assertIn(
+            "403 forbidden",
+            self.cli("clone", "--all", "--yes", "--forge", "lab", code=1).stderr,
+        )
+        self.assertIn(
+            "does not support",
+            self.cli("clone", "--all", "--yes", "--forge", "plain", code=1).stderr,
+        )
+        self.assertIn(
+            "Unknown forge",
+            self.cli("clone", "--all", "--yes", "--forge", "unknown", code=1).stderr,
+        )
+        self.tool(
+            "glab",
+            """if [ "$1" = api ]; then
+  case "$*" in
+    *" user") echo '{"username":"me"}';;
+    *) echo '[{"path_with_namespace":"group/pkg","archived":false},{"path_with_namespace":"me/tool","archived":false}]';;
+  esac
+else
+  echo "$3" >> cloned
+fi""",
+        )
+        self.cli("clone", "--forge", "lab", "--owned", "--all", "--yes")
+        self.assertEqual((self.root / "cloned").read_text().splitlines()[-1], "me/tool")
+        self.assertNotIn("group/pkg", (self.root / "cloned").read_text())
+
+    def test_clone_picker_marks_forks_and_keeps_paths_off_stdout(self):
+        import pty
+        import select
+        import termios
+        import time
+
+        (self.root / "forgemap.config.json").write_text("{}")
+        self.tool(
+            "gh",
+            """if [ "$1" = api ]; then
+  echo '[{"full_name":"team/fork","archived":false,"fork":true},{"full_name":"team/original","archived":false,"fork":false}]'
+else
+  echo "$3" >> cloned
+fi""",
+        )
+
+        def respond(args, prompt, answer):
+            master, slave = pty.openpty()
+            self.addCleanup(os.close, master)
+            termios.tcsetwinsize(slave, (32, 100))
+            with subprocess.Popen(
+                [os.environ["FORGEMAP_FIXTURE_BINARY"], "clone", *args],
+                cwd=self.root,
+                env={**self.env, "TERM": "xterm"},
+                stdin=slave,
+                stderr=slave,
+                stdout=subprocess.PIPE,
+            ) as process:
+                os.close(slave)
+                transcript = bytearray()
+                deadline = time.monotonic() + 8
+                try:
+                    while prompt not in transcript and time.monotonic() < deadline:
+                        if select.select([master], [], [], 0.1)[0]:
+                            try:
+                                transcript.extend(os.read(master, 8192))
+                            except OSError:
+                                break
+                    self.assertIn(prompt, transcript)
+                    os.write(master, answer)
+                    stdout, _ = process.communicate(timeout=5)
+                    self.assertEqual((process.returncode, stdout), (0, b""))
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+
+        # Selecting one discovery result never triggers the shell's single-slug cd.
+        respond([], b"(fork)", b" \r")
+        self.assertEqual((self.root / "cloned").read_text().splitlines(), ["team/fork"])
+        (self.root / "cloned").unlink()
+        respond(["--all"], b"Clone 2", b"n")
+        self.assertFalse((self.root / "cloned").exists())
+        respond(["--all"], b"Clone 2", b"y")
+        self.assertEqual(
+            (self.root / "cloned").read_text().splitlines(),
+            ["team/fork", "team/original"],
+        )
+
+    def test_clone_discovery_recognizes_private_upstream_forks_and_blocked_destinations(
+        self,
+    ):
+        (self.root / "forgemap.config.json").write_text(
+            json.dumps(
+                {
+                    "defaultForge": "lab",
+                    "forges": {
+                        "lab": {"type": "gitlab", "host": "lab.example", "dir": "lab"}
+                    },
+                }
+            )
+        )
+        (self.root / "lab/me/occupied").mkdir(parents=True)
+        self.tool(
+            "glab",
+            """if [ "$1" = api ]; then
+  echo '[{"path_with_namespace":"me/fork","archived":false,"mr_default_target_self":false},{"path_with_namespace":"me/occupied","archived":false},{"path_with_namespace":"me/ok","archived":false}]'
+else
+  echo "$3" >> cloned
+fi""",
+        )
+        out = self.cli("clone", "--all", "--yes", "--no-forks", code=1)
+        self.assertIn("occupied", out.stderr)
+        self.assertEqual((self.root / "cloned").read_text().splitlines(), ["me/ok"])
+        self.assertTrue((self.root / "lab/me/occupied").is_dir())
+
     def test_batch_clone_continues_after_adapter_failure_and_skips_existing_repos(self):
         config = self.root / "forgemap.config.json"
         config.write_text(
