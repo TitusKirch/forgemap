@@ -15,12 +15,25 @@
     },
     "protocol": { "$ref": "#/$defs/protocol" },
     "worktrees": { "$ref": "#/$defs/worktrees" },
+    "profiles": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-zA-Z0-9._-]+$" },
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    },
+    "allowUnsafeKeys": {
+      "$ref": "#/$defs/profile",
+      "description": "Exact Git key and value pairs authorized in the user-level forgemap config."
+    },
     "forges": {
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/forge" }
     }
   },
   "$defs": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
     "protocol": { "enum": ["ssh", "https"] },
     "worktrees": {
       "type": "object",
@@ -31,7 +44,10 @@
     "namespace": {
       "type": "object",
       "additionalProperties": false,
-      "properties": { "worktrees": { "$ref": "#/$defs/worktrees" } }
+      "properties": {
+        "worktrees": { "$ref": "#/$defs/worktrees" },
+        "profile": { "type": "string" }
+      }
     },
     "forge": {
       "type": "object",
@@ -41,6 +57,7 @@
         "type": { "enum": ["github", "gitlab", "git", "gitea", "codeberg"] },
         "host": { "type": "string" },
         "dir": { "type": "string" },
+        "profile": { "type": "string" },
         "worktrees": { "$ref": "#/$defs/worktrees" },
         "namespaces": {
           "type": "object",

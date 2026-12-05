@@ -8,6 +8,7 @@ mod inspect;
 mod install;
 use forgemap::layout;
 mod moves;
+mod profile;
 mod release;
 mod self_update;
 mod shell;
@@ -22,34 +23,35 @@ fn run() -> Result<()> {
     let m = cli::command().get_matches_from(std::env::args_os());
     let (cmd, a) = m.subcommand().unwrap();
     match cmd {
+        "profile" => profile::run(&Loaded::load(a)?, a),
         "forge" => {
             let (action, a) = a.subcommand().unwrap();
             config::edit(action, a)
         }
-        "delete" => delete::delete(&Loaded::load(a)?, a),
-        "cleanup" => delete::cleanup(&Loaded::load(a)?, a),
-        "move" => moves::run(&Loaded::load(a)?, a),
+        "delete" => delete::delete(&profile::load(a)?, a),
+        "cleanup" => delete::cleanup(&profile::load(a)?, a),
+        "move" => moves::run(&profile::load(a)?, a),
         "import" => import::run(a),
-        "clone" => git::clone_repos(&Loaded::load(a)?, a),
-        "status" if flag(a, "worktrees") => worktrees::collection(&Loaded::load(a)?, a, "status"),
-        "status" => git::statuses(&Loaded::load(a)?, a),
-        "sync" => git::sync(&Loaded::load(a)?, a),
+        "clone" => git::clone_repos(&profile::load(a)?, a),
+        "status" if flag(a, "worktrees") => worktrees::collection(&profile::load(a)?, a, "status"),
+        "status" => git::statuses(&profile::load(a)?, a),
+        "sync" => git::sync(&profile::load(a)?, a),
         "validate" => inspect::validate(&Loaded::load(a)?, a),
         "info" => inspect::info(a),
         "config" => config::command(a),
         "cd" => bail!("Source the shell wrapper: eval \"$(forgemap shell-init)\""),
-        "pick" if flag(a, "worktrees") => worktrees::collection(&Loaded::load(a)?, a, "pick"),
+        "pick" if flag(a, "worktrees") => worktrees::collection(&profile::load(a)?, a, "pick"),
         "pick" => {
             let rows = layout::matches(
-                layout::scan(&Loaded::load(a)?)?.repos,
+                layout::scan(&profile::load(a)?)?.repos,
                 a,
                 strarg(a, "query"),
             );
             layout::write_path(&layout::pick(&rows)?.path)
         }
-        "worktree" => worktrees::run(&Loaded::load(a)?, a),
+        "worktree" => worktrees::run(&profile::load(a)?, a),
         "open" => {
-            let r = layout::locate(&Loaded::load(a)?, strarg(a, "slug").unwrap(), true)?;
+            let r = layout::locate(&profile::load(a)?, strarg(a, "slug").unwrap(), true)?;
             let (cmd, path) = if let Ok(distro) = std::env::var("WSL_DISTRO_NAME") {
                 (
                     "explorer.exe",
@@ -73,15 +75,15 @@ fn run() -> Result<()> {
         }
         "completion" | "shell-init" => shell::run(cmd, a),
         "self-update" => std::process::exit(self_update::run(a)?),
-        "list" if flag(a, "worktrees") => worktrees::collection(&Loaded::load(a)?, a, "list"),
-        "list" => layout::list(&Loaded::load(a)?, a),
+        "list" if flag(a, "worktrees") => worktrees::collection(&profile::load(a)?, a, "list"),
+        "list" => layout::list(&profile::load(a)?, a),
         "path" if flag(a, "cloned") => layout::write_path(&worktrees::path(
-            &Loaded::load(a)?,
+            &profile::load(a)?,
             strarg(a, "slug").unwrap(),
         )?),
         "path" => layout::write_path(
             &layout::locate(
-                &Loaded::load(a)?,
+                &profile::load(a)?,
                 strarg(a, "slug").unwrap(),
                 flag(a, "cloned"),
             )?

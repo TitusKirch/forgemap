@@ -4,11 +4,14 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{IsTerminal, Write},
     path::{Path, PathBuf},
     str::FromStr,
 };
+
+pub type Profile = BTreeMap<String, String>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Worktrees {
@@ -18,15 +21,19 @@ pub struct Worktrees {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Namespace {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub worktrees: Option<Worktrees>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Forge {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub worktrees: Option<Worktrees>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub namespaces: std::collections::BTreeMap<String, Namespace>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub namespaces: BTreeMap<String, Namespace>,
     #[serde(rename = "type")]
     pub kind: String,
     pub host: String,
@@ -37,6 +44,10 @@ pub struct Forge {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, Profile>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub allow_unsafe_keys: Profile,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktrees: Option<Worktrees>,
     pub root: PathBuf,
@@ -49,18 +60,18 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             worktrees: None,
+            profiles: BTreeMap::new(),
+            allow_unsafe_keys: Profile::new(),
             root: ".".into(),
             default_forge: "github".into(),
             protocol: None,
             forges: IndexMap::from([(
                 "github".into(),
                 Forge {
-                    worktrees: None,
-                    namespaces: Default::default(),
                     kind: "github".into(),
                     host: "github.com".into(),
                     dir: "comGithub".into(),
-                    protocol: None,
+                    ..Forge::default()
                 },
             )]),
         }
@@ -77,7 +88,7 @@ pub fn home() -> Result<PathBuf> {
         .map(PathBuf::from)
         .context("HOME is unset")
 }
-fn discover(dir: &Path) -> Result<Option<PathBuf>> {
+pub fn discover(dir: &Path) -> Result<Option<PathBuf>> {
     let mut found = vec![];
     for ext in [
         "ts", "mts", "cts", "js", "mjs", "cjs", "json", "yaml", "yml",
@@ -99,7 +110,7 @@ fn discover(dir: &Path) -> Result<Option<PathBuf>> {
     );
     Ok(found.pop())
 }
-fn read(path: &Path, text: &str) -> Result<Value> {
+pub fn read(path: &Path, text: &str) -> Result<Value> {
     match path.extension().and_then(|v| v.to_str()) {
         Some("json") => Ok(serde_json::from_str(text)?),
         Some("yaml" | "yml") => Ok(serde_saphyr::from_str(text)?),

@@ -132,11 +132,10 @@ pub fn run(a: &ArgMatches) -> Result<()> {
         }
     }
     let mut cfg = Config {
-        worktrees: None,
         root: root.clone(),
         default_forge: String::new(),
         forges: IndexMap::new(),
-        protocol: None,
+        ..Config::default()
     };
     let mut best = None;
     for (name, (n, hosts)) in tallies {
@@ -154,8 +153,6 @@ pub fn run(a: &ArgMatches) -> Result<()> {
         cfg.forges.insert(
             name.clone(),
             Forge {
-                worktrees: None,
-                namespaces: Default::default(),
                 kind: if host == "github.com" {
                     "github"
                 } else {
@@ -164,7 +161,7 @@ pub fn run(a: &ArgMatches) -> Result<()> {
                 .into(),
                 host,
                 dir: name,
-                protocol: None,
+                ..Forge::default()
             },
         );
     }

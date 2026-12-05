@@ -39,12 +39,10 @@ fn benchmark(c: &mut Criterion) {
         cfg.forges.insert(
             dir.clone(),
             Forge {
-                worktrees: None,
-                namespaces: Default::default(),
                 kind: "git".into(),
                 host: format!("f{f}.example"),
                 dir,
-                protocol: None,
+                ..Forge::default()
             },
         );
     }

@@ -153,6 +153,97 @@ class Collection(unittest.TestCase):
         self.cli("path", "--cloned", "lab:group/sub/project@review", code=1)
         out = self.cli("wt", "remove", str(checkout), "--yes", cwd=main, code=1)
         self.assertIn("prunable", out.stderr)
+    def test_profile_rules_and_repository_exception(self):
+        cfg = self.root / "forgemap.config.json"
+        cfg.write_text(json.dumps({
+            "root": "repos", "defaultForge": "work",
+            "profiles": {p: {"user.name": p} for p in ["Default", "Acme", "Team"]},
+            "forges": {"work": {"type": "git", "host": "forge.test", "dir": "work",
+                                "profile": "Default", "namespaces": {
+                                    "acme": {"profile": "Acme"}, "acme/team": {"profile": "Team"}}}},
+        }))
+        repo = self.repo("repos/work/acme/team/project", "https://forge.test/other/project.git")
+        sibling = self.repo("repos/work/acme-tools/project")
+        external = self.repo("outside", "git@forge.test:acme/project.git")
+        self.cli("profile", "apply")
+        self.assertFalse((self.home / ".gitconfig").exists())
+        self.cli("profile", "apply", "--yes")
+        self.assertEqual(self.git(repo, "config", "user.name"), "Team")
+        self.assertEqual(self.git(sibling, "config", "user.name"), "Default")
+        self.assertEqual(self.git(external, "config", "user.name"), "Acme")
+        linked = self.root / "linked"
+        self.git(repo, "worktree", "add", "--detach", str(linked))
+        self.assertEqual(self.git(linked, "config", "user.name"), "Team")
+        self.cli("profile", "set", "Default", "acme/team/project")
+        self.assertEqual(self.git(repo, "config", "user.name"), "Default")
+        self.assertIn("Default", self.cli("profile", "show", "acme/team/project").stdout)
+        self.cli("profile", "unset", cwd=repo)
+        self.assertEqual(self.git(repo, "config", "user.name"), "Team")
+
+    def test_profile_safety_drift_and_conflicting_remotes(self):
+        cfg = self.root / "forgemap.config.json"
+        data = {"root": "repos", "defaultForge": "work",
+                "forges": {"work": {"type": "git", "host": "forge.test", "dir": "work",
+                                    "profile": "Base", "namespaces": {"team": {"profile": "Team"}}}},
+                "profiles": {"Base": {"user.email": "base@example.test"},
+                             "Team": {"user.email": "team@example.test"}}}
+        cfg.write_text(json.dumps(data))
+        repo = self.repo("repos/work/owner/project")
+        external = self.repo("outside", "https://forge.test/owner/project")
+        self.git(external, "remote", "add", "second", "ssh://git@forge.test/team/project.git")
+        self.cli("profile", "apply", "--yes")
+        self.assertIn("conflict", self.cli("profile", "show", cwd=external).stdout.lower())
+        with (self.home / ".gitconfig").open("a") as f:
+            f.write('[user]\n  email = shadow@example.test\n')
+        report = self.cli("validate", "--json").stdout
+        self.assertIn("shadow", report)
+        self.assertIn("shadow@example.test", self.cli("profile", "show", cwd=repo).stdout)
+        data["profiles"]["Base"]["user.email"] = "new@example.test"
+        cfg.write_text(json.dumps(data))
+        self.assertIn("stale", self.cli("list").stderr)
+        self.assertIn("stale", self.cli("validate", "--json").stdout)
+        data["profiles"]["Base"]["gpg.ssh.defaultKeyCommand"] = "managed-helper"
+        data["allowUnsafeKeys"] = {"gpg.ssh.defaultKeyCommand": "managed-helper"}
+        cfg.write_text(json.dumps(data))
+        self.assertIn("allowUnsafeKeys", self.cli("profile", "apply", "--yes", code=1).stderr)
+        global_cfg = self.home / ".config/forgemap/forgemap.config.json"
+        global_cfg.write_text(json.dumps({"allowUnsafeKeys": {"gpg.ssh.defaultKeyCommand": "different"}}))
+        self.cli("profile", "apply", "--yes", code=1)
+        global_cfg.write_text(json.dumps({"allowUnsafeKeys": data["allowUnsafeKeys"]}))
+        self.cli("profile", "apply", "--yes")
+        self.assertEqual(self.git(repo, "config", "gpg.ssh.defaultKeyCommand"), "managed-helper")
+        current = global_cfg.parent / "git/current"
+        previous = current.resolve()
+        self.tool("git", 'if [ "$1" = "--version" ]; then echo "git version 2.35.9"; else exec /usr/bin/git "$@"; fi')
+        self.assertIn("2.36", self.cli("profile", "apply", "--yes", code=1).stderr)
+        self.assertIn("2.36", self.cli("validate", "--json").stdout)
+        self.assertEqual(current.resolve(), previous)
+
+    def test_profile_generation_repair_and_global_update_failure(self):
+        cfg = self.root / "forgemap.config.json"
+        data = {"profiles": {"p": {"user.name": "One"}}, "defaultForge": "f",
+                "forges": {"f": {"type": "git", "host": "forge.test", "dir": "f", "profile": "p"}}}
+        cfg.write_text(json.dumps(data))
+        repo = self.repo("f/owner/project")
+        self.cli("profile", "apply", "--yes")
+        current = self.home / ".config/forgemap/git/current"
+        old = current.resolve()
+        self.cli("profile", "apply", "--yes")
+        self.assertEqual(current.resolve(), old)
+        (old / "profiles").rename(old / "missing")
+        self.cli("profile", "apply", "--yes")
+        self.assertEqual(self.git(repo, "config", "user.name"), "One")
+        old = current.resolve()
+        self.git(repo, "config", "--global", "--unset-all", "include.path")
+        data["profiles"]["p"]["user.name"] = "Two"
+        cfg.write_text(json.dumps(data))
+        (self.home / ".gitconfig.lock").touch()
+        self.cli("profile", "apply", "--yes", code=1)
+        self.assertEqual(current.resolve(), old)
+        self.assertEqual(self.git(repo, "config", "--file", str(current / "profiles/p.inc"), "user.name"), "One")
+        (self.home / ".gitconfig.lock").unlink()
+        self.cli("profile", "apply", "--yes")
+        self.assertEqual(self.git(repo, "config", "user.name"), "Two")
 
     def test_shell_install_replaces_legacy_block_and_keeps_user_lines(self):
         for shell, rc in [

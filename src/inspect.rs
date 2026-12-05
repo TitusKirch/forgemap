@@ -133,6 +133,9 @@ pub fn validate(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
         }
     }
     let layout = layout::scan(ctx)?;
+    for warning in crate::profile::validate(ctx, &layout.repos) {
+        push("Git profiles", "warn", warning);
+    }
     let n = layout.repos.len();
     let mut count = format!("{n} repo{}", if n == 1 { "" } else { "s" });
     if layout.hints.is_empty() {

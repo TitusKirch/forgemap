@@ -25,6 +25,7 @@ pub fn command() -> Command {
         .subcommand(open())
         .subcommand(path())
         .subcommand(pick())
+        .subcommand(profile())
         .subcommand(self_update())
         .subcommand(shell_init())
         .subcommand(status())
@@ -71,6 +72,39 @@ fn worktree() -> Command {
             option("config", "Path to the forgemap config")
                 .global(true)
                 .value_parser(value_parser!(PathBuf)),
+        )
+}
+
+fn profile() -> Command {
+    let slug = || Arg::new("slug").help("Cloned repository (defaults to the current directory)");
+    Command::new("profile")
+        .about("Manage Git identity profiles")
+        .subcommand_required(true)
+        .arg(
+            option("config", "Path to the forgemap config")
+                .value_parser(value_parser!(PathBuf))
+                .global(true),
+        )
+        .subcommand(
+            Command::new("apply")
+                .about("Generate profile rules and propose the global Git include")
+                .arg(flag("yes", "Confirm adding the global Git include")),
+        )
+        .subcommand(
+            Command::new("show")
+                .about("Show the effective Git identity and its origins")
+                .arg(slug()),
+        )
+        .subcommand(
+            Command::new("set")
+                .about("Use a profile for this repository")
+                .arg(Arg::new("profile").required(true))
+                .arg(slug()),
+        )
+        .subcommand(
+            Command::new("unset")
+                .about("Remove the repository's profile exception")
+                .arg(slug()),
         )
 }
 
