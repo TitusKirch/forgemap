@@ -1432,6 +1432,36 @@ fi""",
         self.cli("clone", "--namespace", "team", "--no-forks", "--all", "--yes")
         self.assertFalse((self.root / "cloned").exists())
 
+    def test_discovery_compares_repository_names_within_each_forge(self):
+        forges = {
+            "first": {"type": "github", "host": "hub.example", "dir": "first"},
+            "second": {"type": "github", "host": "hub.example", "dir": "second"},
+            "lab": {"type": "gitlab", "host": "lab.example", "dir": "lab"},
+        }
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "defaultForge": "first", "forges": forges,
+        }))
+        self.repo("first/team/api", "https://hub.example/Team/API.git")
+        self.repo("lab/team/api", "https://lab.example/team/api.git")
+        self.repo("lab/team/sub/tool")
+        self.tool("gh", """if [ "$1" = api ]; then
+  echo '[{"full_name":"Team/API","archived":false},{"full_name":"TEAM/api","archived":false}]'
+else
+  echo "$4" >> cloned
+fi""")
+        self.tool("glab", """if [ "$1" = api ]; then
+  echo '[{"path_with_namespace":"Team/API","archived":false},{"path_with_namespace":"team/sub/tool","archived":false}]'
+else
+  echo "$4" >> cloned
+fi""")
+        out = self.cli("clone", "--forge", "first", "--all", "--yes")
+        self.assertIn("0 uncloned repositories", out.stderr)
+        self.assertFalse((self.root / "cloned").exists())
+        self.cli("clone", "--all", "--yes")
+        self.assertEqual((self.root / "cloned").read_text().splitlines(), [
+            str(self.root / "second/Team/API"), str(self.root / "lab/Team/API"),
+        ])
+
     def test_discovery_refuses_nested_destinations_and_continues(self):
         (self.root / "forgemap.config.json").write_text(json.dumps({
             "defaultForge": "lab",

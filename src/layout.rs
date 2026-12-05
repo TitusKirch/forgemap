@@ -71,7 +71,11 @@ fn inspect(out: &mut Layout, alias: &str, base: &Path, rel: &Path) -> Option<Vec
         } else {
             out.repos.push(Repo {
                 forge: alias.into(),
-                owner: rel.parent().unwrap().to_string_lossy().into(),
+                owner: rel
+                    .parent()
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
                 name: rel.file_name().unwrap().to_string_lossy().into(),
                 path,
             });

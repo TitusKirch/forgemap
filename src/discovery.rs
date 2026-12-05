@@ -105,7 +105,7 @@ pub fn select(ctx: &Loaded, args: &ArgMatches) -> Result<(Vec<String>, bool)> {
     let mut seen: HashSet<_> = layout::scan(ctx)?
         .repos
         .into_iter()
-        .map(|r| r.path)
+        .map(|r| r.identity(ctx))
         .collect();
     let mut repos = Vec::new();
     let mut incomplete = false;
@@ -152,7 +152,7 @@ pub fn select(ctx: &Loaded, args: &ArgMatches) -> Result<(Vec<String>, bool)> {
                 }
             };
             if strarg(args, "namespace").is_some_and(|n| !n.eq_ignore_ascii_case(&repo.owner))
-                || !seen.insert(repo.path.clone())
+                || !seen.insert(repo.identity(ctx))
             {
                 continue;
             }
