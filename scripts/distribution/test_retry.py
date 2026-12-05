@@ -48,9 +48,11 @@ class Retry(unittest.TestCase):
                 calls.append([str(part) for part in command])
                 if command[:3] == ["gh", "release", "view"]:
                     return json.dumps({"tagName": tag, "assets": [], "isDraft": True})
-                if command[:2] == ["git", "rev-parse"]:
+                if command == ["git", "rev-parse", "HEAD"] and kwargs.get("cwd") == publish.ROOT:
                     return "0123abcd\n"
-                return json.dumps(verified)
+                if command[:4] == ["gh", "attestation", "verify", archive]:
+                    return json.dumps(verified)
+                self.fail(f"unexpected verification command: {command}")
             with patch.object(publish.subprocess, "check_output", side_effect=check_output), \
                  patch.object(publish.subprocess, "run"):
                 publish.github(stage, tag)
