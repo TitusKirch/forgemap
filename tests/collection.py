@@ -436,16 +436,20 @@ class Collection(unittest.TestCase):
         (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
         (self.root / "forgemap.config.json").write_text("{}")
         (self.root / "comGithub/team/tool/.git").mkdir(parents=True)
+        (self.root / "team settings [draft].json").write_text("{}")
+        (self.root / "work area" / "new project").mkdir(parents=True)
         rc = self.home / "completion.bash"
         rc.write_text("""eval "$(forgemap shell-init bash --name fm)"
-fm() { printf '%s\\n' "$*" >> completed; }
+fm() { printf '%s\\n' "$@" >> completed; }
 """)
         master, slave = pty.openpty()
         try:
             with subprocess.Popen(["bash", "--noprofile", "--rcfile", str(rc), "-i"],
                                   stdin=slave, stdout=slave, stderr=slave, cwd=self.root,
                                   env=dict(self.env, TERM="dumb")) as bash:
-                os.write(master, b"fm status --format=j\t\nfm path github:team/t\t\nexit\n")
+                os.write(master, b"fm status --format=j\t\nfm path github:team/t\t\n"
+                                 b"fm status --config team\t\nfm status --config=team\t\n"
+                                 b"fm config init --out work\tne\t\nexit\n")
                 try:
                     bash.wait(timeout=12)
                 finally:
@@ -454,7 +458,10 @@ fm() { printf '%s\\n' "$*" >> completed; }
             os.close(master)
             os.close(slave)
         self.assertEqual((self.root / "completed").read_text().splitlines(),
-                         ["status --format=json", "path github:team/tool"])
+                         ["status", "--format=json", "path", "github:team/tool",
+                          "status", "--config", "team settings [draft].json",
+                          "status", "--config=team settings [draft].json",
+                          "config", "init", "--out", "work area/new project/"])
 
     def test_completion_values_follow_command_and_config(self):
         cfg = self.root / "other.json"
