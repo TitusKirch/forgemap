@@ -814,7 +814,7 @@ pwd
                      "aliases": ["git-work"]},
         }}))
         for slug in ["git@GIT-WORK:group/sub/tool.git", "ssh://git@git-work:2222/group/sub/tool.git",
-                     "git-work:group/sub/tool.git"]:
+                     "git-work:group/sub/tool.git", "deployer@GIT-work:group/sub/tool.git"]:
             self.assertEqual(self.cli("path", slug).stdout.strip(), str(self.root / "lab/group/sub/tool"))
         self.cli("path", "https://git-work/group/sub/tool", code=1)
 
@@ -828,6 +828,10 @@ pwd
         }}))
         self.tool("glab", """
 test "$GITLAB_HOST" = git.example:8443 && test "$1 $2" = "repo clone" || exit 1
+# glab treats bare SCP syntax as a project path. Only an explicit URL
+# (or the special git@ form) reaches Git clone without a project lookup.
+case "$3" in ssh://*|git@*:*) ;; *) exit 1 ;; esac
+git ls-remote --get-url "$3" > "$HOME/glab-transport"
 git init -q "$4" && git -C "$4" remote add origin "$3"
 """)
         self.cli("clone", "ssh://work@git-work:2222/group/tool.git")
@@ -841,8 +845,14 @@ git ls-remote --get-url "$3" > "$HOME/transport"
 git init -q "$4" && git -C "$4" remote add origin "$3"
 """)
         self.cli("clone", "git-work:group/bare")
+        self.assertEqual((self.home / "glab-transport").read_text().strip(), "git-work:group/bare.git")
         self.assertEqual(self.git(self.root / "lab/group/bare", "config", "remote.origin.url"),
                          "git-work:group/bare.git")
+        self.cli("clone", "deployer@git-work:group/custom")
+        self.assertEqual((self.home / "glab-transport").read_text().strip(),
+                         "deployer@git-work:group/custom.git")
+        self.assertEqual(self.git(self.root / "lab/group/custom", "config", "remote.origin.url"),
+                         "deployer@git-work:group/custom.git")
         self.cli("clone", "git@gh-work:acme/cli")
         self.assertEqual((self.home / "transport").read_text().strip(), "git@gh-work:acme/cli.git")
         self.assertEqual(self.git(self.root / "hub/acme/cli", "config", "remote.origin.url"),
@@ -876,7 +886,7 @@ git init -q "$4" && git -C "$4" remote add origin "$3"
 
     def test_import_and_move_recognise_configured_alias_origins(self):
         tree = self.root / "collection"
-        alias = "git@GIT-work:group/one.git"
+        alias = "deployer@GIT-work:group/one.git"
         repo = self.repo("collection/lab/old/one", alias)
         self.repo("collection/lab/group/two", "https://git.example:8443/group/two")
         self.repo("collection/lab/group/three", "https://git-work/group/three")

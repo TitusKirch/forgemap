@@ -392,7 +392,15 @@ fn parse_address(input: &str, kind: AddressKind) -> Result<Slug> {
         );
         url.path().to_owned()
     } else if let Some((key, p)) = s.split_once(':') {
-        if let Some(h) = key.strip_prefix("git@") {
+        if let Some((user, h)) = key.rsplit_once('@') {
+            ensure!(
+                !user.is_empty()
+                    && !user.starts_with('-')
+                    && !user.contains('/')
+                    && !user.chars().any(char::is_control)
+                    && !h.is_empty(),
+                "Invalid SSH authority"
+            );
             host = Some(h.into());
             scheme = Some("ssh".into())
         } else if kind == AddressKind::GitRemote {

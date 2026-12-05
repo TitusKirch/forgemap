@@ -189,16 +189,36 @@ fn write_clone_path(ctx: &Loaded, repo: &Repo) -> Result<()> {
     layout::write_path(path)
 }
 
-// Keep GitHub API calls on the configured host. gh resolves the project there
-// and passes its canonical clone URL to Git, which applies these temporary
-// rewrites to the transport. Leave the caller's existing Git settings intact.
-fn github_alias_transport(cmd: &mut Command, forge: &Forge, prefix: &str) -> Result<url::Url> {
+// Keep the API on the configured forge while Git uses the chosen SSH account.
+// Git saves the URL it was passed, so clone restores the original alias afterward.
+fn alias_clone_target(
+    cmd: &mut Command,
+    forge: &Forge,
+    prefix: &str,
+    slug: &str,
+) -> Result<String> {
+    let (endpoint, sources) = match forge.kind.as_str() {
+        "github" => {
+            let web = url::Url::parse(&format!("https://{}", forge.host))?;
+            let hostname = web.host_str().context("Missing forge hostname")?;
+            (
+                web.to_string(),
+                vec![web.to_string(), format!("git@{hostname}:")],
+            )
+        }
+        // glab only recognises the git@ form of SCP syntax. Give it an SSH
+        // URL, then let Git use the original SCP path relative to the login home.
+        "gitlab" if prefix.ends_with(':') && !prefix.starts_with("git@") => {
+            let authority = prefix.trim_end_matches(':');
+            let host = authority.rsplit('@').next().unwrap_or(authority);
+            let endpoint = format!("ssh://{host}/");
+            (endpoint.clone(), vec![endpoint])
+        }
+        _ => return Ok(format!("{prefix}{slug}.git")),
+    };
     let count = std::env::var("GIT_CONFIG_COUNT")
         .unwrap_or_else(|_| "0".into())
         .parse::<usize>()?;
-    let host = url::Url::parse(&format!("https://{}", forge.host))?;
-    let hostname = host.host_str().context("Missing forge hostname")?;
-    let sources = [host.to_string(), format!("git@{hostname}:")];
     let total = count
         .checked_add(sources.len())
         .context("Invalid Git configuration count")?;
@@ -210,10 +230,10 @@ fn github_alias_transport(cmd: &mut Command, forge: &Forge, prefix: &str) -> Res
         )
         .env(format!("GIT_CONFIG_VALUE_{}", count + i), source);
     }
-    Ok(host)
+    Ok(format!("{endpoint}{slug}.git"))
 }
 
-fn alias_prefix(input: &str, host: &str) -> Result<String> {
+fn alias_prefix(input: &str) -> Result<String> {
     if input.trim().starts_with("ssh://") {
         let mut url = url::Url::parse(input.trim())?;
         let _ = url.set_password(None);
@@ -222,11 +242,11 @@ fn alias_prefix(input: &str, host: &str) -> Result<String> {
         url.set_path("/");
         Ok(url.into())
     } else {
-        Ok(if input.trim().starts_with("git@") {
-            format!("git@{host}:")
-        } else {
-            format!("{host}:")
-        })
+        let (authority, _) = input
+            .trim()
+            .split_once(':')
+            .context("Missing SSH authority")?;
+        Ok(format!("{authority}:"))
     }
 }
 pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
@@ -260,16 +280,11 @@ pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
                 f.protocol.as_deref().or(ctx.cfg.protocol.as_deref())
             };
             let slug = r.slug();
-            let prefix = ssh_alias.map(|h| alias_prefix(s, h)).transpose()?;
+            let prefix = ssh_alias.map(|_| alias_prefix(s)).transpose()?;
             let alias_url = prefix.as_ref().map(|p| format!("{p}{slug}.git"));
             let mut c = adapter(f)?;
-            let target = if let (Some(prefix), Some(url)) = (&prefix, &alias_url) {
-                if f.kind == "github" {
-                    let endpoint = github_alias_transport(&mut c, f, prefix)?;
-                    format!("{endpoint}{slug}.git")
-                } else {
-                    url.clone()
-                }
+            let target = if let Some(prefix) = &prefix {
+                alias_clone_target(&mut c, f, prefix, &slug)?
             } else {
                 match protocol {
                     Some("https") => format!("https://{}/{slug}.git", f.host),
@@ -295,9 +310,9 @@ pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
                 "Clone failed"
             );
             if let Some(url) = alias_url
-                && f.kind == "github"
+                && url != target
             {
-                git(&r.path, &["remote", "set-url", "origin", &url])?;
+                checkout_git(&r.path, &["remote", "set-url", "origin", &url])?;
             }
             layout::invalidate()?;
             eprintln!("Cloned {}", r.qualified());
