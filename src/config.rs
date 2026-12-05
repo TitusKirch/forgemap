@@ -43,6 +43,15 @@ pub struct Forge {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protocol: Option<String>,
 }
+impl Forge {
+    pub fn profile_names(&self) -> impl Iterator<Item = &String> {
+        self.profile.iter().chain(
+            self.namespaces
+                .values()
+                .filter_map(|ns| ns.profile.as_ref()),
+        )
+    }
+}
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
@@ -454,6 +463,15 @@ pub fn save_derived(cfg: &Config, dir: &Path, force: bool, augment: bool) -> Res
             for (k, f) in &cfg.forges {
                 if after["forges"].get(k).is_none() {
                     after["forges"][k] = json!(f);
+                    for name in f.profile_names() {
+                        if after["profiles"].get(name).is_none() {
+                            let profile = cfg
+                                .profiles
+                                .get(name)
+                                .with_context(|| format!("Unknown profile {name}"))?;
+                            after["profiles"][name] = json!(profile);
+                        }
+                    }
                 }
             }
             return write_changes(&p, &text, &before, &after);

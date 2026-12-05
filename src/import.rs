@@ -182,6 +182,14 @@ pub fn run(a: &ArgMatches) -> Result<()> {
             !cfg.forges.contains_key(&key),
             "Forge key {key} identifies more than one imported directory"
         );
+        for name in forge.profile_names() {
+            let profile = configured
+                .cfg
+                .profiles
+                .get(name)
+                .with_context(|| format!("Unknown profile {name}"))?;
+            cfg.profiles.insert(name.clone(), profile.clone());
+        }
         cfg.forges.insert(key, forge);
     }
     let mut reports = vec![];

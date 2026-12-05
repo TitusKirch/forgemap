@@ -917,6 +917,38 @@ git init -q "$4" && git -C "$4" remote add origin "$3"
         self.assertIn("lab/group/three", drift[0])
 
 
+    def test_import_keeps_profile_definitions_with_alias_forges(self):
+        tree = self.root / "collection"
+        self.repo("collection/lab/group/tool", "build-box:group/tool.git")
+        source = tree / "forgemap.config.json"
+        source.write_text(json.dumps({
+            "profiles": {p: {"user.name": p} for p in ("Default", "Team", "Unrelated")},
+            "forges": {"lab": {"dir": "lab", "type": "git", "host": "git.example",
+                               "aliases": ["build-box"], "profile": "Default",
+                               "namespaces": {"group": {"profile": "Team"}}}},
+        }))
+        for existing in (False, True):
+            output = self.root / ("augment" if existing else "new")
+            output.mkdir()
+            if existing:
+                (output / "forgemap.config.yaml").write_text(
+                    "forges: {}\nprofiles:\n  Default:\n    user.name: Existing\n"
+                )
+            self.cli("import", tree, "--out", output, "--no-remote-check")
+            saved = json.loads(self.cli("config", "show", cwd=output).stdout)["config"]
+            self.assertEqual(saved["profiles"], {
+                "Default": {"user.name": "Existing" if existing else "Default"},
+                "Team": {"user.name": "Team"},
+            })
+            self.cli("profile", "apply", "--yes", cwd=output)
+        data = json.loads(source.read_text())
+        del data["profiles"]["Team"]
+        source.write_text(json.dumps(data))
+        bad = self.root / "bad"
+        failure = self.cli("import", tree, "--out", bad, "--no-remote-check", code=1)
+        self.assertIn("Unknown profile Team", failure.stderr)
+        self.assertFalse((bad / "forgemap.config.yaml").exists())
+
     def test_git_profile_recognises_ssh_alias_on_an_external_checkout(self):
         config = self.root / "forgemap.config.json"
         config.write_text(json.dumps({"profiles": {"team": {"user.name": "Team"}},
