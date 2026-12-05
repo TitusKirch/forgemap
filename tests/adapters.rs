@@ -78,6 +78,6 @@ fn sync_skips_a_dirty_checkout_when_pulling() {
     assert!(output.status.success());
     assert_eq!(
         fs::read_to_string(dir.path().join("calls")).unwrap(),
-        "status --porcelain\n"
+        "status --porcelain --untracked-files=normal\n"
     );
 }

@@ -192,16 +192,15 @@ pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     ensure!(failed == 0, "{failed} clone(s) failed");
     Ok(())
 }
+fn dirty(path: &Path) -> Result<bool> {
+    Ok(!git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty())
+}
+
 pub fn status(r: &Repo) -> Result<Value> {
     let p = &r.path;
-    let branch = git(p, &["branch", "--show-current"]).unwrap_or_default();
-    let dirty = !git(p, &["status", "--porcelain"])
-        .unwrap_or_default()
-        .is_empty();
-    let stashes = git(p, &["stash", "list", "--format=%gd"])
-        .unwrap_or_default()
-        .lines()
-        .count();
+    let branch = git(p, &["branch", "--show-current"])?;
+    let dirty = dirty(p)?;
+    let stashes = git(p, &["stash", "list", "--format=%gd"])?.lines().count();
     let counts =
         git(p, &["rev-list", "--left-right", "--count", "@{u}...HEAD"]).unwrap_or_default();
     let nums: Vec<u64> = counts
@@ -228,10 +227,23 @@ pub fn rows(ctx: &Loaded, a: &ArgMatches) -> Result<Vec<Repo>> {
 pub fn statuses(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let mut results = vec![];
     let mut pretty = vec![];
+    let mut has_dirty = false;
+    let mut inspection_failed = false;
     let repos = rows(ctx, a)?;
     let states = parallel(&repos, 16, status);
     for (r, s) in repos.into_iter().zip(states) {
-        let s = s?;
+        let s = match s {
+            Ok(state) => state,
+            Err(error) => {
+                inspection_failed = true;
+                let message = error.to_string();
+                results.push(json!({"forge":r.forge,"owner":r.owner,"repo":r.name,"localPath":r.path,"status":null,"error":message}));
+                let line = format!("{}  {message}", r.name);
+                pretty.push((r, line));
+                continue;
+            }
+        };
+        has_dirty |= s["dirty"] == true;
         let mut line = vec![r.name.clone()];
         let arrows = [("↑", "ahead"), ("↓", "behind")]
             .into_iter()
@@ -270,11 +282,53 @@ pub fn statuses(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             Ok(())
         }
         _ => bail!("Invalid status format"),
-    }
+    }?;
+    ensure!(
+        !inspection_failed,
+        "Unable to inspect all selected repositories"
+    );
+    ensure!(!flag(a, "strict") || !has_dirty, "Dirty repositories found");
+    Ok(())
 }
+fn sync_repo(repo: &Repo, pull: bool, dry_run: bool) -> Result<()> {
+    let slug = repo.slug();
+    if pull && dirty(&repo.path)? {
+        if dry_run {
+            println!("Would skip {slug} (dirty)");
+        } else {
+            eprintln!("{slug} — skipped (dirty)");
+        }
+        return Ok(());
+    }
+
+    let args: &[&str] = if pull {
+        &["pull", "--ff-only"]
+    } else {
+        &["fetch", "--all", "--prune"]
+    };
+    if dry_run {
+        println!("Would {} {slug}", args[0]);
+        return Ok(());
+    }
+
+    let result = network(
+        Command::new("git")
+            .current_dir(&repo.path)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=5")
+            .args(args),
+    );
+    ensure!(
+        result.is_ok_and(|o| o.status.success()),
+        "Failed to sync {slug}"
+    );
+    Ok(())
+}
+
 pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let repos = rows(ctx, a)?;
     let pull = flag(a, "pull");
+    let dry_run = flag(a, "dry-run");
     let workers = if flag(a, "sequential") {
         1
     } else {
@@ -293,26 +347,9 @@ pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
                     let Some(r) = queue.lock().unwrap().next() else {
                         break;
                     };
-                    if pull && !git(&r.path, &["status", "--porcelain"]).is_ok_and(|s| s.is_empty())
-                    {
-                        eprintln!("{} — skipped (dirty)", r.slug());
-                        continue;
-                    }
-                    let args = if pull {
-                        vec!["pull", "--ff-only"]
-                    } else {
-                        vec!["fetch", "--all", "--prune"]
-                    };
-                    let result = network(
-                        Command::new("git")
-                            .current_dir(&r.path)
-                            .env("GIT_TERMINAL_PROMPT", "0")
-                            .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=5")
-                            .args(args),
-                    );
-                    if !result.is_ok_and(|o| o.status.success()) {
+                    if let Err(error) = sync_repo(&r, pull, dry_run) {
                         errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        eprintln!("Failed to sync {}", r.slug());
+                        eprintln!("{error}");
                     }
                 }
             });

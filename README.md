@@ -133,10 +133,13 @@ forgemap open laravel                    # fuzzy single match → same folder
 
 ```bash
 forgemap sync                        # git fetch --all --prune, 4 in parallel
+forgemap sync --dry-run              # list the repositories that would be fetched
+forgemap sync --pull --dry-run       # preview pulls and dirty skips locally
 forgemap sync --pull                 # git pull --ff-only (skips dirty trees)
 forgemap sync --forge work --query api  # restrict scope
 
 forgemap status                      # tree: branch / dirty / ahead↑ / behind↓ / last commit
+forgemap status --strict             # exit 1 if any selected checkout is dirty
 forgemap status --format json        # structured for jq + scripts
 
 # --filter keeps only matching owners/forges. Repeatable, OR-combined.

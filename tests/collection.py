@@ -197,8 +197,7 @@ class Collection(unittest.TestCase):
         self.assertIn("unknown type", pretty.stdout + pretty.stderr)
 
     def test_navigation_and_cache_invalidation(self):
-        path = self.root / "comGithub/team/tool"
-        (path / ".git").mkdir(parents=True)
+        path = self.repo("comGithub/team/tool")
         self.assertEqual(self.cli("pick", "tool").stdout.strip(), str(path))
         self.assertIn("No matching", self.cli("pick", "absent", code=1).stderr)
         self.assertIn("shell wrapper", self.cli("cd", code=1).stderr)
@@ -211,7 +210,7 @@ class Collection(unittest.TestCase):
         self.cli("open", "tool")
         self.assertIn("Fixture", (self.home / "opened").read_text())
         self.assertIn("tool", self.cli("status", "--filter", "TEAM").stdout)
-        (self.root / "comGithub/team/other/.git").mkdir(parents=True)
+        self.repo("comGithub/team/other")
         cached = self.cli("status", "--format", "json").stdout
         self.assertEqual([r["repo"] for r in json.loads(cached)], ["tool"])
         # A warm cache written by the old depth-first scanner must be rebuilt.
@@ -221,7 +220,7 @@ class Collection(unittest.TestCase):
         cache.write_text(json.dumps(old))
         self.assertEqual([r["repo"] for r in json.loads(self.cli("status", "--format", "json").stdout)],
                          ["other", "tool"])
-        (self.root / "comGithub/team/third/.git").mkdir(parents=True)
+        self.repo("comGithub/team/third")
         self.env["FORGEMAP_CACHE_TTL_MS"] = "0"
         self.assertEqual(len(json.loads(self.cli("status", "--format", "json").stdout)), 3)
         self.assertIn("Multiple matching", self.cli("pick", code=1).stderr)
@@ -376,6 +375,66 @@ class Collection(unittest.TestCase):
         for text in ["0 repos", "no namespace", "deeper", "more)"]:
             self.assertIn(text, hint["message"])
         self.assertEqual(self.cli("list", "--format", "path").stdout, "")
+
+    def test_strict_status_renders_selected_repositories_before_failing(self):
+        clean = self.repo("comGithub/team/clean")
+        dirty = self.repo("comGithub/team/dirty")
+        file = dirty / "change"
+        file.write_text("first")
+        self.git(dirty, "config", "status.showUntrackedFiles", "no")
+        for state in ("untracked", "staged", "unstaged"):
+            with self.subTest(state=state):
+                if state == "staged":
+                    self.git(dirty, "add", "change")
+                if state == "unstaged":
+                    self.git(dirty, "commit", "-qm", "add change")
+                    file.write_text("second")
+                rows = json.loads(self.cli("status", "--strict", "--format", "json", code=1).stdout)
+                self.assertEqual([(r["repo"], r["status"]["dirty"]) for r in rows],
+                                 [(clean.name, False), (dirty.name, True)])
+        self.assertIn("dirty", self.cli("status", "--strict", code=1).stdout)
+        self.cli("status")
+        self.cli("status", "--strict", "--forge", "github", "--filter", "team", "--query", "clean")
+        self.assertEqual(json.loads(self.cli("status", "--strict", "--query", "absent",
+                                            "--format", "json").stdout), [])
+
+    def test_status_reports_inspection_errors_alongside_healthy_rows(self):
+        (self.root / "comGithub/team/broken/.git").mkdir(parents=True)
+        self.repo("comGithub/team/healthy")
+        for flags in [(), ("--strict",)]:
+            pretty = self.cli("status", *flags, code=1).stdout
+            self.assertIn("broken", pretty)
+            self.assertIn("healthy", pretty)
+            rows = json.loads(self.cli("status", "--format", "json", *flags, code=1).stdout)
+            self.assertEqual([r["repo"] for r in rows], ["broken", "healthy"])
+            self.assertIsNone(rows[0]["status"])
+            self.assertTrue(rows[0]["error"])
+            self.assertIsNone(rows[1]["error"])
+
+    def test_sync_preview_lists_selected_repos_without_fetching_or_pulling(self):
+        self.repo("comGithub/team/clean")
+        dirty = self.repo("comGithub/team/dirty")
+        self.repo("comGithub/other/ignored")
+        (dirty / "untracked").touch()
+        self.git(dirty, "config", "status.showUntrackedFiles", "no")
+        self.tool("git", """
+case "$1" in
+    fetch|pull) echo "$1" >> "$HOME/network-commands"; exit 1 ;;
+esac
+exec /usr/bin/git "$@"
+""")
+        selection = ["--forge", "github", "--filter", "team"]
+        fetch = self.cli("sync", "--dry-run", *selection).stdout
+        self.assertIn("Would fetch team/clean", fetch)
+        self.assertIn("Would fetch team/dirty", fetch)
+        self.assertNotIn("other/ignored", fetch)
+        pull = self.cli("sync", "--dry-run", "--pull", *selection).stdout
+        self.assertIn("Would pull team/clean", pull)
+        self.assertIn("Would skip team/dirty (dirty)", pull)
+        self.assertNotIn("other/ignored", pull)
+        narrowed = self.cli("sync", "--dry-run", "--query", "clean", *selection).stdout
+        self.assertEqual(narrowed.strip(), "Would fetch team/clean")
+        self.assertFalse((self.home / "network-commands").exists())
 
     def test_sync_reports_failed_fetch_and_fast_forwards_from_local_remote(self):
         seed = self.repo("upstream")

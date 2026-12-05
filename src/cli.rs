@@ -144,6 +144,10 @@ fn sync() -> Command {
     Command::new("sync")
         .about("Run git fetch (or --pull) across every cloned repo, in parallel")
         .arg(flag(
+            "dry-run",
+            "Show which repositories would be fetched, pulled or skipped",
+        ))
+        .arg(flag(
             "pull",
             "Pull --ff-only instead of fetch. Dirty working trees are skipped.",
         ))
@@ -172,6 +176,7 @@ fn sync() -> Command {
 fn status() -> Command {
     Command::new("status")
         .about("Show branch, dirty, ahead/behind, and last commit per repo")
+        .arg(flag("strict", "Exit 1 if any selected repository is dirty"))
         .arg(option("format", "Output format: pretty (default) or json"))
         .arg(option("forge", "Restrict to a single forge alias"))
         .arg(option("filter", "filter").action(ArgAction::Append))
