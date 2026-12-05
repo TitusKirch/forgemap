@@ -76,7 +76,7 @@ forgemap cd laravel                      # fuzzy match → jump in; bare `forgem
 
 Already installed? `forgemap self-update` checks the registry, tells you which package manager owns the install, and asks before running its update command.
 
-`forgemap cd` resolves the slug, walks/picks across your cloned repos, and actually changes directory because the shell wrapper from `shell-init` intercepts it before the binary runs. Every other subcommand falls through to the real binary unchanged. Hacking on forgemap itself? See [CONTRIBUTING.md → Trying the CLI locally](CONTRIBUTING.md#trying-the-cli-locally).
+`forgemap cd` resolves the slug, walks/picks across your cloned repos, and actually changes directory because the shell wrapper from `shell-init` intercepts it before the binary runs. The wrapper also changes directory for `forgemap wt [branch]`. Use `forgemap cd owner/repo@branch` to jump directly to a linked checkout. Hacking on forgemap itself? See [CONTRIBUTING.md → Trying the CLI locally](CONTRIBUTING.md#trying-the-cli-locally).
 
 <details>
 <summary><strong>All commands</strong> — clone, cd, path, list, pick, open, sync/status, import, cleanup, delete, move, validate, shell-init, config, forge, info, self-update</summary>

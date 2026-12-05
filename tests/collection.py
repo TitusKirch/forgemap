@@ -67,6 +67,93 @@ class Collection(unittest.TestCase):
             self.git(p, "update-ref", "refs/remotes/origin/main", "HEAD")
         return p
 
+    def test_worktree_navigation(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        main = self.repo("comGithub/team/project")
+        external = self.root / "agent checkout"
+        self.git(main, "worktree", "add", "-qb", "agents/topic", str(external))
+        self.assertEqual(self.cli("wt", "agents/topic", cwd=main).stdout.strip(), str(external))
+        self.assertEqual(self.cli("wt", "main", cwd=external).stdout.strip(), str(main))
+        self.assertEqual(
+            self.cli("path", "--cloned", "github:team/project@agents/topic").stdout.strip(),
+            str(external),
+        )
+
+        self.cli("wt", "add", "new/branch", "--base", "main", cwd=external)
+        added = main / ".worktrees/new/branch"
+        self.assertEqual(self.git(added, "branch", "--show-current"), "new/branch")
+        self.assertEqual(self.git(main, "status", "--porcelain"), "")
+        self.cli("wt", "add", "new/branch", "--base", "HEAD", cwd=main, code=1)
+
+        self.git(main, "worktree", "lock", str(external))
+        rows = json.loads(self.cli("status", "--worktrees", "--format", "json").stdout)
+        linked = next(row for row in rows if row["localPath"] == str(external))
+        self.assertEqual(linked["status"]["branch"], "agents/topic")
+        self.assertTrue(linked["locked"])
+        listing = self.cli("list", "--worktrees").stdout
+        for expected in [str(external), "agents/topic", "locked", str(added)]:
+            self.assertIn(expected, listing)
+
+        self.git(main, "remote", "add", "origin", "git@github.com:team/project.git")
+        self.git(main, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.tool("gh", "echo team/project")
+        out = self.cli("wt", "remove", "agents/topic", "--yes", cwd=main, code=1)
+        self.assertIn("locked", out.stderr)
+        self.git(main, "worktree", "unlock", str(external))
+        (external / "local-change").write_text("keep")
+        strict = self.cli("status", "--worktrees", "--strict", "--format", "json", code=1)
+        dirty = [r["localPath"] for r in json.loads(strict.stdout) if r["status"]["dirty"]]
+        self.assertEqual(dirty, [str(external)])
+        out = self.cli("wt", "remove", "agents/topic", "--yes", cwd=main, code=1)
+        self.assertIn("uncommitted", out.stderr)
+        self.cli("wt", "remove", "agents/topic", "--include-dirty", "--yes", cwd=main)
+        self.assertFalse(external.exists())
+        self.assertTrue(added.is_dir())
+        self.git(main, "show-ref", "--verify", "refs/heads/agents/topic")
+
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        shell = subprocess.run(
+            ["bash", "-ec", 'eval "$(forgemap shell-init bash)"; forgemap wt new/branch; pwd; forgemap cd team/project@main; pwd'],
+            cwd=main, env=self.env, text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(shell.stdout.splitlines(), [str(added), str(main)])
+
+    def test_worktree_config_tracking_and_stale_checkouts(self):
+        main = self.repo("forge/group/sub/project", "ssh://example.invalid/group/sub/project")
+        dest = self.root / "namespace checkouts"
+        forge = {
+            "type": "git", "host": "example.invalid", "dir": "forge",
+            "worktrees": {"dir": str(self.root / "forge checkouts")},
+            "namespaces": {"group": {"worktrees": {"dir": str(dest)}}},
+        }
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({
+            "defaultForge": "lab", "worktrees": {"dir": "global"},
+            "forges": {"lab": forge},
+        }))
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        self.git(main, "update-ref", "refs/remotes/origin/review", "HEAD")
+        self.cli("wt", "add", "review", cwd=main)
+        checkout = dest / "review"
+        self.assertEqual(self.git(checkout, "rev-parse", "--abbrev-ref", "@{u}"), "origin/review")
+        self.git(main, "branch", "free")
+        self.cli("wt", "add", "free", cwd=main)
+        self.cli("wt", "add", "free", cwd=main, code=1)
+        detached = self.root / "agent@detached"
+        self.git(main, "worktree", "add", "--detach", str(detached), "HEAD")
+        self.assertEqual(self.cli("path", "--cloned", str(detached)).stdout.strip(), str(detached))
+        self.assertIn(str(detached), self.cli("list", "--worktrees", "--format", "slug").stdout)
+        checkout.rename(self.root / "offline")
+        out = self.cli("status", "--worktrees", "--format", "json", code=1)
+        stale = next(row for row in json.loads(out.stdout) if row["localPath"] == str(checkout))
+        self.assertTrue(stale["prunable"])
+        self.assertTrue(stale["error"])
+        self.cli("path", "--cloned", "lab:group/sub/project@review", code=1)
+        out = self.cli("wt", "remove", str(checkout), "--yes", cwd=main, code=1)
+        self.assertIn("prunable", out.stderr)
+
     def test_shell_install_replaces_legacy_block_and_keeps_user_lines(self):
         for shell, rc in [
             ("bash", ".bashrc"),

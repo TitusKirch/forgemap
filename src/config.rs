@@ -11,7 +11,22 @@ use std::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Worktrees {
+    pub dir: PathBuf,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Namespace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktrees: Option<Worktrees>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Forge {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktrees: Option<Worktrees>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub namespaces: std::collections::BTreeMap<String, Namespace>,
     #[serde(rename = "type")]
     pub kind: String,
     pub host: String,
@@ -22,6 +37,8 @@ pub struct Forge {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktrees: Option<Worktrees>,
     pub root: PathBuf,
     pub default_forge: String,
     pub forges: IndexMap<String, Forge>,
@@ -31,12 +48,15 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            worktrees: None,
             root: ".".into(),
             default_forge: "github".into(),
             protocol: None,
             forges: IndexMap::from([(
                 "github".into(),
                 Forge {
+                    worktrees: None,
+                    namespaces: Default::default(),
                     kind: "github".into(),
                     host: "github.com".into(),
                     dir: "comGithub".into(),

@@ -33,73 +33,43 @@ struct Evaluation {
 
 fn inspect(p: &Path) -> Result<Vec<Tree>> {
     let root = p.canonicalize()?;
-    let list = git(p, &["worktree", "list", "--porcelain", "-z"])?;
-    ensure!(list.ends_with("\0\0"), "Cannot inspect worktrees");
-    let mut out = vec![];
+    let mut records = crate::worktrees::records(p)?;
+    if records.first().is_none_or(|t| t.path != root) {
+        // A linked checkout owns only its own working directory.
+        records.retain(|t| t.path == root);
+    }
     let common = git(
         p,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
     .ok();
-    for (i, record) in list.trim_end_matches('\0').split("\0\0").enumerate() {
-        let mut fields = record.split('\0');
-        let path = PathBuf::from(
-            fields
-                .next()
-                .and_then(|s| s.strip_prefix("worktree "))
-                .context("Invalid worktree list")?,
-        );
-        if i == 0 && root != path {
-            // A linked checkout owns only its own working directory.
-            let record = list
-                .trim_end_matches('\0')
-                .split("\0\0")
-                .find(|s| {
-                    s.split('\0')
-                        .next()
-                        .is_some_and(|s| s.strip_prefix("worktree ").map(Path::new) == Some(&root))
-                })
-                .context("Checkout is absent from worktree list")?;
-            out.push(inspect_one(
-                &root,
-                record.split('\0').skip(1),
-                false,
-                common.as_deref(),
-            ));
-            break;
-        }
-        let external = !path.starts_with(&root);
-        out.push(inspect_one(&path, fields, external, common.as_deref()));
-    }
+    let out: Vec<_> = records
+        .iter()
+        .map(|record| inspect_one(record, !record.path.starts_with(&root), common.as_deref()))
+        .collect();
     ensure!(!out.is_empty(), "Cannot inspect worktrees");
     Ok(out)
 }
-fn inspect_one<'a>(
-    p: &Path,
-    fields: impl Iterator<Item = &'a str>,
-    external: bool,
-    common: Option<&str>,
-) -> Tree {
-    let fields = fields.collect::<Vec<_>>();
+fn inspect_one(record: &crate::worktrees::Checkout, external: bool, common: Option<&str>) -> Tree {
     let mut tree = Tree {
-        path: p.into(),
+        path: record.path.clone(),
         external,
-        locked: fields
-            .iter()
-            .any(|s| *s == "locked" || s.starts_with("locked ")),
-        prunable: fields
-            .iter()
-            .any(|s| *s == "prunable" || s.starts_with("prunable ")),
+        locked: record.locked,
+        prunable: record.prunable,
         ..Tree::default()
     };
     if !tree.prunable {
-        tree.inspection_failed = tree.inspect_checkout(&fields, common).is_err();
+        tree.inspection_failed = tree.inspect_checkout(record, common).is_err();
     }
     tree
 }
 
 impl Tree {
-    fn inspect_checkout(&mut self, fields: &[&str], common: Option<&str>) -> Result<()> {
+    fn inspect_checkout(
+        &mut self,
+        record: &crate::worktrees::Checkout,
+        common: Option<&str>,
+    ) -> Result<()> {
         let p = &self.path;
         ensure!(Path::new(&git(p, &["rev-parse", "--show-toplevel"])?) == p);
         ensure!(
@@ -108,9 +78,9 @@ impl Tree {
                 &["rev-parse", "--path-format=absolute", "--git-common-dir"]
             )? == common.context("Unknown owner")?
         );
-        ensure!(fields.contains(&"detached") || fields.iter().any(|s| s.starts_with("branch ")));
+        ensure!(record.detached || record.branch.is_some());
         self.dirty = !git(p, &["status", "--porcelain", "--untracked-files=all"])?.is_empty();
-        self.detached = fields.contains(&"detached")
+        self.detached = record.detached
             && !git(
                 p,
                 &["log", "HEAD", "--not", "--remotes", "-1", "--format=%H"],
@@ -282,6 +252,93 @@ impl Evaluation {
         fs::remove_dir_all(&self.repo.path)?;
         layout::invalidate()
     }
+}
+/// Remove just one linked checkout, after the same local and remote checks as delete.
+pub fn remove_checkout(
+    ctx: &Loaded,
+    repo: &Repo,
+    selected: &crate::worktrees::Checkout,
+    a: &ArgMatches,
+) -> Result<()> {
+    let evaluate_target = || -> Result<bool> {
+        let records = crate::worktrees::records(&repo.path)?;
+        let record = records
+            .iter()
+            .skip(1)
+            .find(|r| r.path == selected.path)
+            .context("Linked worktree disappeared")?;
+        ensure!(
+            record.branch == selected.branch && record.head == selected.head,
+            "Worktree changed"
+        );
+        ensure!(
+            !record.locked,
+            "Refusing to remove locked worktree {}",
+            record.path.display()
+        );
+        ensure!(
+            !record.prunable,
+            "Refusing to remove prunable worktree {}",
+            record.path.display()
+        );
+        let common = git(
+            &repo.path,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?;
+        let tree = inspect_one(record, false, Some(&common));
+        ensure!(
+            !tree.inspection_failed,
+            "Cannot inspect worktree {}",
+            record.path.display()
+        );
+        let dirty = tree.dirty;
+        let unpushed = !git(
+            &record.path,
+            &["log", "HEAD", "--not", "--remotes", "-1", "--format=%H"],
+        )?
+        .is_empty();
+        let evaluation = Evaluation {
+            repo: repo.clone(),
+            trees: vec![tree],
+            unpushed,
+            stashes: git(&record.path, &["stash", "list", "--format=%gd"])?
+                .lines()
+                .count(),
+            age: 0,
+            origin: git(&repo.path, &["remote", "get-url", "origin"])
+                .context("Refusing to remove a worktree without an origin")?,
+        };
+        if let Some(reason) = evaluation
+            .local_gate(a)
+            .or_else(|| evaluation.check_remote(ctx))
+        {
+            bail!("Refusing to remove worktree: {reason}");
+        }
+        Ok(dirty)
+    };
+    evaluate_target()?;
+    if flag(a, "dry-run") {
+        eprintln!("Would remove worktree {}", selected.path.display());
+    } else if confirm(
+        a,
+        &format!("Type \"yes\" to remove {}", selected.path.display()),
+    )? {
+        let dirty = evaluate_target()?;
+        let mut args = vec!["worktree", "remove"];
+        if dirty {
+            args.push("--force");
+        }
+        args.extend([
+            "--",
+            selected
+                .path
+                .to_str()
+                .context("Unsupported worktree path")?,
+        ]);
+        git(&repo.path, &args)?;
+        layout::invalidate()?;
+    }
+    Ok(())
 }
 pub fn empties(ctx: &Loaded) -> Result<Vec<PathBuf>> {
     fn visit(p: &Path, d: usize, out: &mut Vec<PathBuf>) -> Result<bool> {

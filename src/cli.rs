@@ -12,6 +12,7 @@ pub fn command() -> Command {
         .version(env!("FORGEMAP_VERSION"))
         .subcommand_required(true)
         .arg_required_else_help(true)
+        .subcommand(worktree())
         .subcommand(cd())
         .subcommand(cleanup())
         .subcommand(clone())
@@ -31,6 +32,46 @@ pub fn command() -> Command {
         .subcommand(validate())
         .subcommand(config())
         .subcommand(forge())
+}
+
+fn worktree() -> Command {
+    Command::new("worktree")
+        .visible_alias("wt")
+        .about("Navigate the current repository’s Git worktrees")
+        .arg(Arg::new("filter").help("Branch or checkout path"))
+        .subcommand(
+            Command::new("add")
+                .about("Create a checkout for a branch")
+                .arg(Arg::new("branch").required(true))
+                .arg(option(
+                    "base",
+                    "Start a new branch at this revision (default HEAD)",
+                )),
+        )
+        .subcommand(
+            Command::new("remove")
+                .about("Remove one linked checkout and keep its branch")
+                .arg(
+                    Arg::new("target")
+                        .help("Branch or path (defaults to the current linked checkout or picker)"),
+                )
+                .arg(flag("dry-run", "Show the checkout that would be removed"))
+                .arg(flag("yes", "Skip the confirmation"))
+                .arg(flag(
+                    "include-dirty",
+                    "Allow removal of uncommitted changes",
+                ))
+                .arg(flag(
+                    "include-unpushed",
+                    "Allow removal with unpushed commits",
+                ))
+                .arg(flag("include-stashed", "Allow removal with stashed work")),
+        )
+        .arg(
+            option("config", "Path to the forgemap config")
+                .global(true)
+                .value_parser(value_parser!(PathBuf)),
+        )
 }
 
 fn forge() -> Command {
@@ -177,6 +218,7 @@ fn status() -> Command {
     Command::new("status")
         .about("Show branch, dirty, ahead/behind, and last commit per repo")
         .arg(flag("strict", "Exit 1 if any selected repository is dirty"))
+        .arg(flag("worktrees", "Include every registered checkout"))
         .arg(option("format", "Output format: pretty (default) or json"))
         .arg(option("forge", "Restrict to a single forge alias"))
         .arg(option("filter", "filter").action(ArgAction::Append))
@@ -211,6 +253,7 @@ fn self_update() -> Command {
 fn pick() -> Command {
     Command::new("pick")
         .about("Interactively pick a cloned repo from the configured layout and print its path")
+        .arg(flag("worktrees", "Include every registered checkout"))
         .arg(Arg::new("query").help("Optional fuzzy filter applied before showing the picker"))
         .arg(
             option(
@@ -248,7 +291,8 @@ fn move_command() -> Command {
 
 fn list() -> Command {
     Command::new("list").about("List cloned repos; with a query, fuzzy-match by owner/repo and print matches").visible_alias("ls")
-.arg(Arg::new("query").help("Optional search term (matched fuzzily against <owner>/<repo>). Omit to list every repo."))
+.arg(flag("worktrees", "Include every registered checkout"))
+        .arg(Arg::new("query").help("Optional search term (matched fuzzily against <owner>/<repo>). Omit to list every repo."))
 .arg(option("format","Output format: auto (default), pretty, path, or slug. auto picks pretty in a TTY, path when piped."))
 .arg(option("filter","filter").action(ArgAction::Append))
 .arg(option("limit","Maximum number of matches to print (default: unlimited)"))

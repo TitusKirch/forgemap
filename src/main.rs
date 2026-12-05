@@ -14,6 +14,7 @@ mod shell;
 mod update_check;
 mod update_files;
 mod version;
+mod worktrees;
 const VERSION: &str = env!("FORGEMAP_VERSION");
 use anyhow::{Result, bail};
 use config::{Loaded, flag, strarg};
@@ -30,12 +31,14 @@ fn run() -> Result<()> {
         "move" => moves::run(&Loaded::load(a)?, a),
         "import" => import::run(a),
         "clone" => git::clone_repos(&Loaded::load(a)?, a),
+        "status" if flag(a, "worktrees") => worktrees::collection(&Loaded::load(a)?, a, "status"),
         "status" => git::statuses(&Loaded::load(a)?, a),
         "sync" => git::sync(&Loaded::load(a)?, a),
         "validate" => inspect::validate(&Loaded::load(a)?, a),
         "info" => inspect::info(a),
         "config" => config::command(a),
         "cd" => bail!("Source the shell wrapper: eval \"$(forgemap shell-init)\""),
+        "pick" if flag(a, "worktrees") => worktrees::collection(&Loaded::load(a)?, a, "pick"),
         "pick" => {
             let rows = layout::matches(
                 layout::scan(&Loaded::load(a)?)?.repos,
@@ -44,6 +47,7 @@ fn run() -> Result<()> {
             );
             layout::write_path(&layout::pick(&rows)?.path)
         }
+        "worktree" => worktrees::run(&Loaded::load(a)?, a),
         "open" => {
             let r = layout::locate(&Loaded::load(a)?, strarg(a, "slug").unwrap(), true)?;
             let (cmd, path) = if let Ok(distro) = std::env::var("WSL_DISTRO_NAME") {
@@ -69,7 +73,12 @@ fn run() -> Result<()> {
         }
         "completion" | "shell-init" => shell::run(cmd, a),
         "self-update" => std::process::exit(self_update::run(a)?),
+        "list" if flag(a, "worktrees") => worktrees::collection(&Loaded::load(a)?, a, "list"),
         "list" => layout::list(&Loaded::load(a)?, a),
+        "path" if flag(a, "cloned") => layout::write_path(&worktrees::path(
+            &Loaded::load(a)?,
+            strarg(a, "slug").unwrap(),
+        )?),
         "path" => layout::write_path(
             &layout::locate(
                 &Loaded::load(a)?,

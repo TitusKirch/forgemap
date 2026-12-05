@@ -14,6 +14,7 @@
       "description": "Forge alias used for unqualified slugs."
     },
     "protocol": { "$ref": "#/$defs/protocol" },
+    "worktrees": { "$ref": "#/$defs/worktrees" },
     "forges": {
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/forge" }
@@ -21,6 +22,17 @@
   },
   "$defs": {
     "protocol": { "enum": ["ssh", "https"] },
+    "worktrees": {
+      "type": "object",
+      "required": ["dir"],
+      "additionalProperties": false,
+      "properties": { "dir": { "type": "string", "minLength": 1 } }
+    },
+    "namespace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "worktrees": { "$ref": "#/$defs/worktrees" } }
+    },
     "forge": {
       "type": "object",
       "required": ["type", "host", "dir"],
@@ -29,6 +41,11 @@
         "type": { "enum": ["github", "gitlab", "git", "gitea", "codeberg"] },
         "host": { "type": "string" },
         "dir": { "type": "string" },
+        "worktrees": { "$ref": "#/$defs/worktrees" },
+        "namespaces": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/namespace" }
+        },
         "protocol": { "$ref": "#/$defs/protocol" }
       }
     }

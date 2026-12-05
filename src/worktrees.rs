@@ -1,0 +1,518 @@
+use crate::{
+    config::{Loaded, strarg},
+    git::git,
+    layout::{self, Repo},
+};
+use anyhow::{Context, Result, bail, ensure};
+use clap::ArgMatches;
+use std::{
+    env,
+    io::IsTerminal,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug)]
+pub struct Checkout {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub detached: bool,
+    pub locked: bool,
+    pub prunable: bool,
+}
+
+impl Checkout {
+    fn label(&self) -> String {
+        match &self.branch {
+            Some(branch) => branch.clone(),
+            None => format!("detached HEAD {}", self.head.as_deref().unwrap_or("?")),
+        }
+    }
+
+    fn accessible(&self, common: &str) -> bool {
+        !self.prunable
+            && self.path.is_dir()
+            && git(&self.path, &["rev-parse", "--show-toplevel"])
+                .is_ok_and(|top| Path::new(&top) == self.path)
+            && git_common(&self.path).is_ok_and(|dir| dir == common)
+    }
+}
+
+fn git_common(path: &Path) -> Result<String> {
+    git(
+        path,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+}
+
+pub fn records(repo: &Path) -> Result<Vec<Checkout>> {
+    let list = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
+    ensure!(list.ends_with("\0\0"), "Cannot inspect worktrees");
+    list.trim_end_matches('\0')
+        .split("\0\0")
+        .map(|record| {
+            let mut fields = record.split('\0');
+            let path = fields
+                .next()
+                .and_then(|s| s.strip_prefix("worktree "))
+                .context("Invalid worktree list")?
+                .into();
+            let mut tree = Checkout {
+                path,
+                branch: None,
+                head: None,
+                detached: false,
+                locked: false,
+                prunable: false,
+            };
+            for s in fields {
+                if let Some(branch) = s.strip_prefix("branch refs/heads/") {
+                    tree.branch = Some(branch.into());
+                } else if let Some(head) = s.strip_prefix("HEAD ") {
+                    tree.head = Some(head.into());
+                } else if s == "detached" {
+                    tree.detached = true;
+                } else if s == "locked" || s.starts_with("locked ") {
+                    tree.locked = true;
+                } else if s == "prunable" || s.starts_with("prunable ") {
+                    tree.prunable = true;
+                }
+            }
+            Ok(tree)
+        })
+        .collect()
+}
+
+fn context(ctx: &Loaded) -> Result<Repo> {
+    let trees = records(&env::current_dir()?)
+        .context("Run this command inside a configured repository's checkout")?;
+    let main = &trees.first().context("No main checkout")?.path;
+    let repos = layout::scan(ctx)?.repos;
+    let known = |path: &Path| {
+        repos
+            .iter()
+            .find(|r| r.path.canonicalize().is_ok_and(|p| p == path))
+    };
+    let parent = known(main)
+        .or_else(|| trees.iter().find_map(|t| known(&t.path)))
+        .context("The repository is outside the configured layout")?;
+    Ok(Repo {
+        path: main.clone(),
+        ..parent.clone()
+    })
+}
+
+fn select<'a>(
+    repo: &Repo,
+    trees: &'a [Checkout],
+    filter: Option<&str>,
+    navigating: bool,
+) -> Result<&'a Checkout> {
+    let common = git_common(&repo.path)?;
+    let choices: Vec<_> = trees
+        .iter()
+        .filter(|t| !navigating || t.accessible(&common))
+        .collect();
+    let mut matched = choices;
+    if let Some(q) = filter.filter(|q| !q.is_empty()) {
+        let path = Path::new(q).canonicalize().ok();
+        if let Some(t) = matched.iter().find(|t| {
+            t.branch.as_deref() == Some(q)
+                || t.path == Path::new(q)
+                || path.as_ref() == Some(&t.path)
+        }) {
+            return Ok(t);
+        }
+        ensure!(navigating, "No linked worktree with this branch or path");
+        let query = q.to_lowercase();
+        matched.retain(|t| {
+            t.label().to_lowercase().contains(&query)
+                || t.path.to_string_lossy().to_lowercase().contains(&query)
+        });
+    }
+    match matched.as_slice() {
+        [] => bail!("No matching worktrees"),
+        [one] => Ok(one),
+        _ if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() => {
+            let names: Vec<_> = matched.iter().map(|t| t.description(repo)).collect();
+            let index = dialoguer::Select::new()
+                .with_prompt("Select a worktree")
+                .items(&names)
+                .interact()?;
+            Ok(matched[index])
+        }
+        _ => bail!("Multiple matching worktrees. Pass a branch or checkout path."),
+    }
+}
+
+pub fn path(ctx: &Loaded, query: &str) -> Result<PathBuf> {
+    if Path::new(query).is_absolute() {
+        let path = Path::new(query).canonicalize()?;
+        for repo in layout::scan(ctx)?.repos {
+            if let Ok(trees) = records(&repo.path)
+                && let Some(tree) = trees.iter().find(|t| t.path == path)
+                && tree.accessible(&git_common(&repo.path)?)
+            {
+                return Ok(path);
+            }
+        }
+        bail!("Path is not a configured checkout");
+    }
+    if let Some((slug, branch)) = query.split_once('@')
+        && slug.contains('/')
+        && !slug.contains("://")
+    {
+        let repo = layout::locate(ctx, slug, true)?;
+        let trees = records(&repo.path)?;
+        let common = git_common(&repo.path)?;
+        let tree = trees
+            .iter()
+            .find(|t| t.branch.as_deref() == Some(branch))
+            .context("Branch has no worktree")?;
+        ensure!(tree.accessible(&common), "Worktree is inaccessible");
+        return Ok(tree.path.clone());
+    }
+    Ok(layout::locate(ctx, query, true)?.path)
+}
+
+pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
+    let repo = context(ctx)?;
+    if let Some(("add", args)) = a.subcommand() {
+        return add(
+            ctx,
+            &repo,
+            strarg(args, "branch").unwrap(),
+            strarg(args, "base"),
+        );
+    }
+    let trees = records(&repo.path)?;
+    if let Some(("remove", args)) = a.subcommand() {
+        let linked = &trees[1..];
+        let cwd = git(&env::current_dir()?, &["rev-parse", "--show-toplevel"])?;
+        let filter = strarg(args, "target").or_else(|| {
+            linked
+                .iter()
+                .any(|t| t.path == Path::new(&cwd))
+                .then_some(cwd.as_str())
+        });
+        let filter = filter.map(|target| {
+            target
+                .strip_prefix(&format!("{}@", repo.qualified()))
+                .or_else(|| target.strip_prefix(&format!("{}@", repo.slug())))
+                .unwrap_or(target)
+        });
+        let selected = select(&repo, linked, filter, false)?;
+        return crate::delete::remove_checkout(ctx, &repo, selected, args);
+    }
+    let filter = strarg(a, "filter");
+    if let Some(address) = filter.filter(|q| {
+        !trees.iter().any(|t| t.branch.as_deref() == Some(q))
+            && q.split_once('@')
+                .is_some_and(|(slug, _)| slug.contains('/'))
+    }) {
+        return layout::write_path(&path(ctx, address)?);
+    }
+    let choice = select(&repo, &trees, filter, true)?;
+    layout::write_path(&choice.path)
+}
+
+fn worktree_dir(ctx: &Loaded, repo: &Repo) -> Result<PathBuf> {
+    let forge = &ctx.cfg.forges[&repo.forge];
+    let setting = Path::new(&repo.owner)
+        .ancestors()
+        .filter_map(|owner| forge.namespaces.get(owner.to_str()?))
+        .find_map(|ns| ns.worktrees.as_ref())
+        .or(forge.worktrees.as_ref())
+        .or(ctx.cfg.worktrees.as_ref());
+    let dir = setting.map_or(Path::new(".worktrees"), |s| s.dir.as_path());
+    ensure!(!dir.as_os_str().is_empty(), "Empty worktree directory");
+    Ok(if let Ok(rest) = dir.strip_prefix("~") {
+        crate::config::home()?.join(rest)
+    } else {
+        repo.path.join(dir)
+    })
+}
+
+fn exclude_dir(repo: &Path, directory: &Path) -> Result<()> {
+    use std::{fs, io::Write};
+    let Ok(relative) = directory.strip_prefix(repo) else {
+        return Ok(());
+    };
+    ensure!(
+        !relative.as_os_str().is_empty(),
+        "Worktree directory must differ from the main checkout"
+    );
+    let name = relative
+        .to_str()
+        .context("Unsupported worktree directory")?;
+    ensure!(!name.contains(['\n', '\r']), "Invalid worktree directory");
+    let mut pattern = String::from("/");
+    for c in name.chars() {
+        if "\\*?[] ".contains(c) {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('/');
+    let exclude = PathBuf::from(git(
+        repo,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    )?);
+    let text = match fs::read_to_string(&exclude) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    if !text.lines().any(|line| line == pattern) {
+        fs::create_dir_all(exclude.parent().context("Missing exclude directory")?)?;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(exclude)?;
+        if !text.is_empty() && !text.ends_with('\n') {
+            writeln!(f)?;
+        }
+        writeln!(f, "{pattern}")?;
+    }
+    Ok(())
+}
+
+fn add(ctx: &Loaded, repo: &Repo, branch: &str, base: Option<&str>) -> Result<()> {
+    let cwd = env::current_dir()?;
+    ensure!(
+        !branch.starts_with('-')
+            && git(&cwd, &["check-ref-format", "--branch", branch]).is_ok_and(|s| s == branch),
+        "Invalid branch name"
+    );
+    let local_ref = format!("refs/heads/{branch}");
+    let existing = git(&cwd, &["for-each-ref", "--format=%(refname)", &local_ref])?
+        .lines()
+        .any(|s| s == local_ref);
+    let mut remote_refs = vec![];
+    if !existing {
+        for remote in git(&cwd, &["remote"])?.lines() {
+            let remote_ref = format!("refs/remotes/{remote}/{branch}");
+            if git(&cwd, &["for-each-ref", "--format=%(refname)", &remote_ref])?
+                .lines()
+                .any(|s| s == remote_ref)
+            {
+                remote_refs.push(remote_ref);
+            }
+        }
+    }
+    ensure!(
+        remote_refs.len() < 2,
+        "Several remotes have a branch named {branch}"
+    );
+    ensure!(
+        base.is_none() || (!existing && remote_refs.is_empty()),
+        "--base requires a new branch"
+    );
+    let start = if !existing && remote_refs.is_empty() {
+        let rev = format!("{}^{{commit}}", base.unwrap_or("HEAD"));
+        Some(
+            git(&cwd, &["rev-parse", "--verify", "--end-of-options", &rev])
+                .context("Invalid base revision")?,
+        )
+    } else {
+        None
+    };
+    let directory = worktree_dir(ctx, repo)?;
+    let metadata = PathBuf::from(git_common(&repo.path)?);
+    let ancestor = directory
+        .ancestors()
+        .find(|p| p.exists())
+        .context("Worktree directory has no existing parent")?;
+    ensure!(
+        !ancestor.canonicalize()?.starts_with(&metadata),
+        "Cannot create a worktree inside Git metadata"
+    );
+    std::fs::create_dir_all(&directory)?;
+    let directory = directory.canonicalize()?;
+    ensure!(
+        !directory.starts_with(&metadata),
+        "Cannot create a worktree inside Git metadata"
+    );
+    let dest = directory.join(branch);
+    let parent = dest
+        .ancestors()
+        .find(|p| p.exists())
+        .context("Missing checkout parent")?;
+    ensure!(
+        parent.canonicalize()?.starts_with(&directory),
+        "Branch path leaves the configured worktree directory"
+    );
+    exclude_dir(&repo.path.canonicalize()?, &directory)?;
+    let path = dest.to_str().context("Unsupported worktree path")?;
+    let mut args = vec!["worktree", "add"];
+    if existing {
+        args.extend(["--", path, branch]);
+    } else if let Some(remote) = remote_refs.first() {
+        args.extend(["--track", "-b", branch, "--", path, remote]);
+    } else {
+        args.extend([
+            "-b",
+            branch,
+            "--",
+            path,
+            start.as_deref().context("Missing base revision")?,
+        ]);
+    }
+    git(&cwd, &args)?;
+    eprintln!("Created worktree at {}", dest.display());
+    Ok(())
+}
+
+impl Checkout {
+    fn address(&self, repo: &Repo) -> String {
+        match &self.branch {
+            Some(branch) => format!("{}@{branch}", repo.qualified()),
+            None => self.path.display().to_string(),
+        }
+    }
+
+    fn description(&self, repo: &Repo) -> String {
+        let mut line = format!(
+            "{}  {}  {}",
+            repo.qualified(),
+            self.path.display(),
+            self.label()
+        );
+        if self.locked {
+            line.push_str("  locked");
+        }
+        if self.prunable {
+            line.push_str("  prunable");
+        }
+        line
+    }
+}
+
+pub fn collection(ctx: &Loaded, a: &ArgMatches, command: &str) -> Result<()> {
+    use serde_json::json;
+    use std::collections::{HashMap, HashSet};
+    let repos = layout::matches(layout::scan(ctx)?.repos, a, strarg(a, "query"));
+    let paths: HashMap<_, _> = repos
+        .iter()
+        .filter_map(|r| r.path.canonicalize().ok().map(|p| (p, r)))
+        .collect();
+    let mut seen = HashSet::new();
+    let mut rows = vec![];
+    let mut discovery_errors = Vec::new();
+    for repo in &repos {
+        let registration = git_common(&repo.path).and_then(|common| {
+            if seen.contains(&common) {
+                return Ok(None);
+            }
+            let checkouts = records(&repo.path)?;
+            seen.insert(common.clone());
+            Ok(Some((common, checkouts)))
+        });
+        let (common, trees) = match registration {
+            Ok(Some(entry)) => entry,
+            Ok(None) => continue,
+            Err(_) if command == "pick" => continue,
+            Err(error) if command == "status" => {
+                discovery_errors.push((repo, error.to_string()));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let parent = trees
+            .first()
+            .and_then(|t| paths.get(&t.path))
+            .copied()
+            .unwrap_or(repo);
+        rows.extend(trees.into_iter().map(|tree| (parent, tree, common.clone())));
+    }
+    if let Some(limit) = strarg(a, "limit") {
+        rows.truncate(limit.parse()?);
+    }
+    if command == "pick" {
+        rows.retain(|(_, tree, common)| tree.accessible(common));
+        let index = match rows.len() {
+            0 => bail!("No matching worktrees"),
+            1 => 0,
+            _ if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() => {
+                let names: Vec<_> = rows.iter().map(|(r, t, _)| t.description(r)).collect();
+                dialoguer::Select::new()
+                    .with_prompt("Select a checkout")
+                    .items(&names)
+                    .interact()?
+            }
+            _ => bail!("Multiple matching worktrees. Pass a worktree address."),
+        };
+        return layout::write_path(&rows[index].1.path);
+    }
+    if command == "list" {
+        for (repo, tree, _) in rows {
+            match strarg(a, "format").unwrap_or("pretty") {
+                "slug" => println!("{}", tree.address(repo)),
+                "path" => layout::write_path(&tree.path)?,
+                "auto" if !std::io::stdout().is_terminal() => layout::write_path(&tree.path)?,
+                "pretty" | "auto" => println!("{}", tree.description(repo)),
+                other => bail!("Invalid format {other}"),
+            }
+        }
+        return Ok(());
+    }
+    let format = strarg(a, "format").unwrap_or("pretty");
+    ensure!(matches!(format, "pretty" | "json"), "Invalid status format");
+    let mut result = vec![];
+    let mut failed = !discovery_errors.is_empty();
+    for (repo, error) in discovery_errors {
+        if format == "pretty" {
+            println!("{}  {}  {error}", repo.qualified(), repo.path.display());
+        } else {
+            result.push(json!({"forge":repo.forge,"owner":repo.owner,"repo":repo.name,"localPath":repo.path,"status":null,"error":error}));
+        }
+    }
+    let mut dirty = false;
+    for (parent, tree, common) in rows {
+        let repo = Repo {
+            path: tree.path.clone(),
+            ..parent.clone()
+        };
+        let state = if tree.accessible(&common) {
+            crate::git::status(&repo)
+        } else {
+            Err(anyhow::anyhow!("Worktree is inaccessible"))
+        };
+        let (status, error) = match state {
+            Ok(s) => {
+                dirty |= s["dirty"] == true;
+                (Some(s), None)
+            }
+            Err(e) => {
+                failed = true;
+                (None, Some(e.to_string()))
+            }
+        };
+        if format == "pretty" {
+            let state = error.as_deref().unwrap_or_else(|| {
+                if status.as_ref().is_some_and(|s| s["dirty"] == true) {
+                    "dirty"
+                } else {
+                    "clean"
+                }
+            });
+            println!("{}  {state}", tree.description(parent));
+        } else {
+            result.push(json!({"forge":parent.forge,"owner":parent.owner,"repo":parent.name,"localPath":tree.path,"branch":tree.branch,"head":tree.head,"locked":tree.locked,"prunable":tree.prunable,"status":status,"error":error}));
+        }
+    }
+    if format == "json" {
+        crate::config::print_json(json!(result))?;
+    }
+    ensure!(!failed, "Could not inspect every checkout");
+    ensure!(
+        !(dirty && crate::config::flag(a, "strict")),
+        "Dirty worktrees"
+    );
+    Ok(())
+}
