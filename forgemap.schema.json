@@ -56,6 +56,14 @@
       "properties": {
         "type": { "enum": ["github", "gitlab", "git", "gitea", "codeberg"] },
         "host": { "type": "string" },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9._][a-zA-Z0-9._-]*$"
+          },
+          "description": "Explicit SSH host aliases for this forge."
+        },
         "dir": { "type": "string" },
         "profile": { "type": "string" },
         "worktrees": { "$ref": "#/$defs/worktrees" },

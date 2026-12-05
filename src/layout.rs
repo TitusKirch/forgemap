@@ -421,29 +421,48 @@ pub fn parse(input: &str) -> Result<Slug> {
     })
 }
 impl Slug {
+    pub fn matches_host(&self, forge: &Forge) -> bool {
+        if self.ssh_alias(forge).is_some() {
+            return true;
+        }
+        let Some(h) = &self.host else { return false };
+        let scheme = self.scheme.as_deref().unwrap_or("https");
+        url::Url::parse(&format!("{scheme}://{}", forge.host))
+            .ok()
+            .is_some_and(|u| {
+                let name = u.host_str().unwrap_or("");
+                let value = if let Some(p) = u.port().filter(|_| scheme != "ssh") {
+                    format!("{name}:{p}")
+                } else {
+                    name.into()
+                };
+                value.eq_ignore_ascii_case(h)
+            })
+    }
+    pub fn ssh_alias<'a>(&'a self, forge: &Forge) -> Option<&'a str> {
+        let host = match self.scheme.as_deref() {
+            Some("ssh") => self.host.as_deref(),
+            None => self.alias.as_deref(), // SCP host without a username
+            _ => None,
+        };
+        host.filter(|h| forge.aliases.iter().any(|a| a.eq_ignore_ascii_case(h)))
+    }
     pub fn resolve(&self, ctx: &Loaded) -> Result<Repo> {
-        let alias = if let Some(a) = &self.alias {
+        let alias = if let Some(a) = &self.alias
+            && ctx.cfg.forges.contains_key(a)
+        {
             a
-        } else if let Some(h) = &self.host {
+        } else if self.host.is_some() || self.alias.is_some() {
             ctx.cfg
                 .forges
                 .iter()
-                .find(|(_, f)| {
-                    let scheme = self.scheme.as_deref().unwrap_or("https");
-                    url::Url::parse(&format!("{scheme}://{}", f.host))
-                        .ok()
-                        .is_some_and(|u| {
-                            let name = u.host_str().unwrap_or("");
-                            let value = if let Some(p) = u.port().filter(|_| scheme != "ssh") {
-                                format!("{name}:{p}")
-                            } else {
-                                name.into()
-                            };
-                            value.eq_ignore_ascii_case(h)
-                        })
-                })
+                .find(|(_, f)| self.matches_host(f))
                 .map(|(k, _)| k)
-                .context("No forge configured for this host")?
+                .context(if self.alias.is_some() {
+                    "Forge is not configured"
+                } else {
+                    "No forge configured for this host"
+                })?
         } else {
             &ctx.cfg.default_forge
         };

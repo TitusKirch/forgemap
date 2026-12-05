@@ -189,14 +189,34 @@ fn files(ctx: &Loaded, generation: &Path) -> Result<BTreeMap<String, String>> {
                 format!("http://{host}/{scope}"),
                 format!("https://*@{host}/{scope}"),
                 format!("http://*@{host}/{scope}"),
-                format!("ssh://{ssh}/{scope}"),
-                format!("ssh://*@{ssh}/{scope}"),
-                format!("ssh://{ssh}:*/{scope}"),
-                format!("ssh://*@{ssh}:*/{scope}"),
-                format!("*@{ssh}:{scope}"),
-                format!("{ssh}:{scope}"),
             ] {
                 append(&mut remote, format!("hasconfig:remote.*.url:{url}"))?;
+            }
+            // hasconfig matches raw URL strings case-sensitively. Bracket
+            // expressions make only the SSH alias case-insensitive.
+            let alias_patterns = forge.aliases.iter().map(|alias| {
+                let mut pattern = String::new();
+                for c in alias.chars() {
+                    if c.is_ascii_alphabetic() {
+                        pattern.extend(['[', c.to_ascii_lowercase(), c.to_ascii_uppercase(), ']']);
+                    } else {
+                        pattern.push(c);
+                    }
+                }
+                pattern
+            });
+            let scp_scope = if prefix.is_empty() { "*/**" } else { &scope };
+            for ssh in std::iter::once(ssh).chain(alias_patterns) {
+                for url in [
+                    format!("ssh://{ssh}/{scope}"),
+                    format!("ssh://*@{ssh}/{scope}"),
+                    format!("ssh://{ssh}:*/{scope}"),
+                    format!("ssh://*@{ssh}:*/{scope}"),
+                    format!("*@{ssh}:{scp_scope}"),
+                    format!("{ssh}:{scp_scope}"),
+                ] {
+                    append(&mut remote, format!("hasconfig:remote.*.url:{url}"))?;
+                }
             }
         }
     }
@@ -510,7 +530,9 @@ fn describe(ctx: &Loaded, repo: &Path) -> Result<(Vec<String>, Vec<String>)> {
                 let matches = if ssh {
                     let actual = url::Url::parse(&format!("ssh://{host}"));
                     let configured = url::Url::parse(&format!("https://{}", f.host));
-                    matches!((actual,configured),(Ok(a),Ok(b)) if a.host_str()==b.host_str())
+                    matches!((actual,configured),(Ok(a),Ok(b)) if a.host_str().is_some_and(|h|
+                        b.host_str().is_some_and(|other| other.eq_ignore_ascii_case(h)) ||
+                        f.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(h))))
                 } else {
                     f.host == host
                 };

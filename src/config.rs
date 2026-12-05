@@ -37,6 +37,8 @@ pub struct Forge {
     #[serde(rename = "type")]
     pub kind: String,
     pub host: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     pub dir: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protocol: Option<String>,
@@ -75,6 +77,43 @@ impl Default for Config {
                 },
             )]),
         }
+    }
+}
+impl Config {
+    fn check_ssh_aliases(&self) -> Result<()> {
+        let mut aliases = BTreeMap::new();
+        for (key, forge) in &self.forges {
+            for alias in &forge.aliases {
+                ensure!(
+                    !alias.is_empty()
+                        && !alias.starts_with('-')
+                        && alias
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c)),
+                    "Invalid SSH host alias {alias:?} on forge {key}"
+                );
+                if let Some(other) = aliases.insert(alias.to_ascii_lowercase(), key) {
+                    ensure!(
+                        other == key,
+                        "SSH alias {alias} is claimed by forges {other} and {key}"
+                    );
+                }
+            }
+        }
+        for (key, forge) in &self.forges {
+            if let Ok(url) = url::Url::parse(&format!("https://{}", forge.host))
+                && let Some(other) = url
+                    .host_str()
+                    .and_then(|h| aliases.get(&h.to_ascii_lowercase()))
+            {
+                ensure!(
+                    *other == key,
+                    "Host {} on forge {key} is an SSH alias of forge {other}",
+                    forge.host
+                );
+            }
+        }
+        Ok(())
     }
 }
 pub struct Loaded {
@@ -122,13 +161,18 @@ pub fn read(path: &Path, text: &str) -> Result<Value> {
 impl Loaded {
     pub fn load(a: &ArgMatches) -> Result<Self> {
         let cwd = env::current_dir()?;
+        Self::load_from(a, &cwd)
+    }
+
+    pub fn load_from(a: &ArgMatches, start: &Path) -> Result<Self> {
+        let cwd = env::current_dir()?;
         let (file, source) = if let Some(p) = a.try_get_one::<PathBuf>("config").ok().flatten() {
             (Some(cwd.join(p)), "flag")
         } else if let Some(p) = env::var_os("FORGEMAP_CONFIG") {
             (Some(cwd.join(p)), "env")
         } else {
             let mut found = None;
-            for d in cwd.ancestors() {
+            for d in start.ancestors() {
                 found = discover(d)?;
                 if found.is_some() {
                     break;
@@ -161,6 +205,7 @@ impl Loaded {
                 cfg.forges = Config::default().forges;
             }
         }
+        cfg.check_ssh_aliases()?;
         Ok(Self {
             cfg,
             file,
@@ -214,6 +259,12 @@ fn yaml_patch(map: &yaml_edit::Mapping, before: &Value, after: &Value) -> Result
                 yaml_patch(&child, &json!({}), v)?;
                 map.set(k.as_str(), child);
             }
+        } else if let Some(items) = v.as_array() {
+            let seq = yaml_edit::Sequence::new_flow();
+            for item in items {
+                seq.push(item.as_str().context("Expected SSH host alias")?);
+            }
+            map.set(k.as_str(), seq);
         } else {
             map.set(k.as_str(), v.as_str().context("Expected forge field")?);
         }
@@ -371,6 +422,7 @@ pub fn edit(action: &str, a: &ArgMatches) -> Result<()> {
         }
         _ => unreachable!(),
     }
+    serde_json::from_value::<Config>(after.clone())?.check_ssh_aliases()?;
     if tty
         && !flag(a, "yes")
         && !dialoguer::Confirm::new()

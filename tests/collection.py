@@ -734,6 +734,116 @@ pwd
         (self.root / "comGithub/team/plain").mkdir()
         self.assertEqual(self.cli("clone", "team/plain", code=1).stdout, "")
 
+    def test_ssh_alias_resolves_only_for_ssh(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({"forges": {
+            "work": {"dir": "lab", "type": "gitlab", "host": "git.example:8443",
+                     "aliases": ["git-work"]},
+        }}))
+        for slug in ["git@GIT-WORK:group/sub/tool.git", "ssh://git@git-work:2222/group/sub/tool.git",
+                     "git-work:group/sub/tool.git"]:
+            self.assertEqual(self.cli("path", slug).stdout.strip(), str(self.root / "lab/group/sub/tool"))
+        self.cli("path", "https://git-work/group/sub/tool", code=1)
+
+    def test_alias_clone_overrides_https_and_keeps_canonical_api_host(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({"protocol": "https", "forges": {
+            "work": {"dir": "lab", "type": "gitlab", "host": "git.example:8443",
+                     "aliases": ["git-work"]},
+            "hub": {"dir": "hub", "type": "github", "host": "GitHub.COM:443",
+                    "aliases": ["gh-work"]},
+        }}))
+        self.tool("glab", """
+test "$GITLAB_HOST" = git.example:8443 && test "$1 $2" = "repo clone" || exit 1
+git init -q "$4" && git -C "$4" remote add origin "$3"
+""")
+        self.cli("clone", "ssh://work@git-work:2222/group/tool.git")
+        local = self.root / "lab/group/tool"
+        self.assertEqual(self.git(local, "config", "remote.origin.url"),
+                         "ssh://work@git-work:2222/group/tool.git")
+        self.assertIn("--https", self.cli("clone", "--https", "git@git-work:group/tool", code=1).stderr)
+        self.tool("gh", """
+test "$GH_HOST" = GitHub.COM:443 && test "$3" = https://github.com/acme/cli.git || exit 1
+git ls-remote --get-url "$3" > "$HOME/transport"
+git init -q "$4" && git -C "$4" remote add origin "$3"
+""")
+        self.cli("clone", "git-work:group/bare")
+        self.assertEqual(self.git(self.root / "lab/group/bare", "config", "remote.origin.url"),
+                         "git-work:group/bare.git")
+        self.cli("clone", "git@gh-work:acme/cli")
+        self.assertEqual((self.home / "transport").read_text().strip(), "git@gh-work:acme/cli.git")
+        self.assertEqual(self.git(self.root / "hub/acme/cli", "config", "remote.origin.url"),
+                         "git@gh-work:acme/cli.git")
+
+    def test_alias_collision_names_both_forges(self):
+        path = self.root / "forgemap.config.json"
+        for other in [
+            {"host": "other.example", "aliases": ["LAB-work"]},
+            {"host": "LAB-work:8443"},
+        ]:
+            path.write_text(json.dumps({"forges": {
+                "team": {"dir": "lab", "type": "gitlab", "host": "git.example",
+                         "aliases": ["lab-work"]},
+                "personal": {"dir": "own", "type": "git", **other},
+            }}))
+            error = self.cli("config", "show", code=1).stderr
+            self.assertIn("team", error)
+            self.assertIn("personal", error)
+
+        # Editing the canonical host must catch a conflict before persisting it.
+        other = {"type": "git", "host": "other.example", "dir": "own"}
+        data = {"forges": {"team": {"dir": "lab", "type": "git", "host": "git.example",
+                                    "aliases": ["git-work"]}, "personal": other}}
+        path.write_text(json.dumps(data))
+        self.cli("forge", "edit", "personal", "--host", "git-work:8443", code=1)
+        self.assertEqual(json.loads(path.read_text()), data)
+        data["forges"]["team"]["aliases"] = ["git-work/extra"]
+        path.write_text(json.dumps(data))
+        self.assertIn("Invalid SSH host alias", self.cli("config", "show", code=1).stderr)
+
+    def test_import_and_move_recognise_configured_alias_origins(self):
+        tree = self.root / "collection"
+        alias = "git@GIT-work:group/one.git"
+        repo = self.repo("collection/lab/old/one", alias)
+        self.repo("collection/lab/group/two", "https://git.example:8443/group/two")
+        self.repo("collection/lab/group/three", "https://git-work/group/three")
+        config = tree / "forgemap.config.json"
+        config.write_text(json.dumps({"defaultForge": "work", "forges": {
+            "work": {"dir": "lab", "type": "gitlab", "host": "git.example:8443",
+                     "aliases": ["git-work"]},
+        }}))
+        report = json.loads(self.cli("import", tree, "--format", "json", "--no-remote-check").stdout)
+        findings = {r["repo"]: {v["kind"] for v in r["findings"]} for r in report["repos"]}
+        self.assertNotIn("host-unmatched", findings["one"])
+        self.assertNotIn("host-unmatched", findings["two"])
+        self.assertIn("host-unmatched", findings["three"])
+        self.assertEqual(list(report["derived"]["forges"]), ["work"])
+        self.assertEqual(list(json.loads(config.read_text())["forges"]), ["work"])
+        output = self.root / "output"
+        output.mkdir()
+        (output / "forgemap.config.yaml").write_text("forges: {}\n")
+        self.cli("import", tree, "--format", "json", "--no-remote-check", "--out", output)
+        saved = json.loads(self.cli("config", "show", cwd=output).stdout)["config"]
+        self.assertEqual(saved["forges"]["work"]["aliases"], ["git-work"])
+        self.cli("move", "--no-remote-check", cwd=repo)
+        self.assertEqual(self.git(tree / "lab/group/one", "remote", "get-url", "origin"), alias)
+        self.tool("glab", 'test "$GITLAB_HOST" = git.example:8443')
+        checks = json.loads(self.cli("validate", "--json", cwd=tree).stdout)["checks"]
+        drift = [c["message"] for c in checks if c["name"] == "origin layout"]
+        self.assertEqual(len(drift), 1)
+        self.assertIn("lab/group/three", drift[0])
+
+
+    def test_git_profile_recognises_ssh_alias_on_an_external_checkout(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({"profiles": {"team": {"user.name": "Team"}},
+            "defaultForge": "lab", "forges": {"lab": {"dir": "managed", "type": "git",
+            "host": "git.example", "aliases": ["git-work"], "profile": "team"}}}))
+        outside = self.repo("external", "git@GIT-Work:group/tool.git")
+        self.cli("profile", "apply", "--yes")
+        self.assertEqual(self.git(outside, "config", "user.name"), "Team")
+        self.assertIn("team", self.cli("profile", "show", cwd=outside).stdout)
+
     def test_batch_clone_continues_after_adapter_failure_and_skips_existing_repos(self):
         config = self.root / "forgemap.config.json"
         config.write_text(

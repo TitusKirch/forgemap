@@ -118,6 +118,11 @@ pub fn run(a: &ArgMatches) -> Result<()> {
     let format = strarg(a, "format").unwrap_or("pretty");
     ensure!(matches!(format, "json" | "pretty"), "Invalid format");
     let root = std::path::absolute(a.get_one::<PathBuf>("path").unwrap())?;
+    let configured = if config::discover(&root)?.is_some() {
+        config::Loaded::load_from(a, &root)?
+    } else {
+        config::Loaded::load(a)?
+    };
     let mut repos = vec![];
     for s in dirs(&root)? {
         discover(&s, &s, &mut repos)?;
@@ -145,37 +150,58 @@ pub fn run(a: &ArgMatches) -> Result<()> {
             .max_by_key(|(_, n)| *n)
             .map(|(h, _)| h)
             .unwrap_or_default();
-        let rank = (host == "github.com", n);
+        let known = configured
+            .cfg
+            .forges
+            .iter()
+            .find(|(_, f)| f.dir == name && !f.aliases.is_empty());
+        let (key, forge) = if let Some((key, f)) = known {
+            (key.clone(), f.clone())
+        } else {
+            (
+                name.clone(),
+                Forge {
+                    kind: if host == "github.com" {
+                        "github"
+                    } else {
+                        "git"
+                    }
+                    .into(),
+                    host,
+                    dir: name,
+                    ..Forge::default()
+                },
+            )
+        };
+        let rank = (forge.host == "github.com", n);
         if best.is_none_or(|b| rank > b) {
-            cfg.default_forge = name.clone();
+            cfg.default_forge = key.clone();
             best = Some(rank);
         }
-        cfg.forges.insert(
-            name.clone(),
-            Forge {
-                kind: if host == "github.com" {
-                    "github"
-                } else {
-                    "git"
-                }
-                .into(),
-                host,
-                dir: name,
-                ..Forge::default()
-            },
+        ensure!(
+            !cfg.forges.contains_key(&key),
+            "Forge key {key} identifies more than one imported directory"
         );
+        cfg.forges.insert(key, forge);
     }
     let mut reports = vec![];
     let mut fixes = vec![];
     let mut issues = 0;
     let mut pretty = vec![];
     for ((mut report, parsed), r) in locals.into_iter().zip(&repos) {
-        let f = &cfg.forges[&r.forge];
+        let f = cfg
+            .forges
+            .values()
+            .find(|f| f.dir == r.forge)
+            .context("Forge directory is not configured")?;
         let origin = report["originUrl"].as_str().unwrap_or("").to_string();
         let findings = report["findings"].as_array_mut().unwrap();
         if let Some(s) = parsed {
-            if let Some(h) = s.host
-                && !h.eq_ignore_ascii_case(&f.host)
+            if let Some(h) = s
+                .host
+                .as_ref()
+                .or(s.alias.as_ref().filter(|_| !f.aliases.is_empty()))
+                && !s.matches_host(f)
             {
                 findings.push(finding(
                     "host-unmatched",
