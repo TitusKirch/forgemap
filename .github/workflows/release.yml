@@ -11,6 +11,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # Public item ID for KIRCHDEV_FORGEMAP_MINISIGN_KEY in kirchDev-ci.
+  MINISIGN_SECRET_KEY_BWS_ID: 5bccd3e9-7f53-4e59-b300-b517002add3d
+
 jobs:
   release-please:
     name: Release Please
@@ -32,7 +36,6 @@ jobs:
       contents: read
     env:
       TAG: ${{ needs.release-please.outputs.tag-name }}
-      KEY_ID: ${{ vars.FORGEMAP_MINISIGN_BWS_ID }}
       REHEARSAL: ${{ vars.FORGEMAP_S2_REHEARSAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,8 +47,8 @@ jobs:
           set -eu
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 scripts/distribution/stage.py preflight "$TAG" .
-          [[ "$KEY_ID" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]
-          test "$KEY_ID" != 00000000-0000-0000-0000-000000000000
+          [[ "$MINISIGN_SECRET_KEY_BWS_ID" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]
+          test "$MINISIGN_SECRET_KEY_BWS_ID" != 00000000-0000-0000-0000-000000000000
           [[ "$REHEARSAL" =~ ^https://[^[:space:]]+$ ]]
 
   binaries:
@@ -90,7 +93,7 @@ jobs:
           cloud_region: eu
           set_env: false
           secrets: |
-            ${{ vars.FORGEMAP_MINISIGN_BWS_ID }} > FORGEMAP_KEY
+            ${{ env.MINISIGN_SECRET_KEY_BWS_ID }} > FORGEMAP_KEY
       - name: Sign and verify each payload and the checksum manifest
         env:
           KEY: ${{ steps.key.outputs.FORGEMAP_KEY }}
