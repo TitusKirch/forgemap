@@ -139,12 +139,48 @@ pub fn remote(f: &Forge, slug: &str, origin: &str) -> Result<Option<String>> {
     layout::parse(&canonical)?;
     Ok(Some(canonical))
 }
+/// A single path on stdout is also the shell wrapper's destination.
+fn write_clone_path(ctx: &Loaded, repo: &Repo) -> Result<()> {
+    let path = &repo.path;
+    // From the checkout root, --show-prefix adds an empty line after "true".
+    let location = git(
+        path,
+        &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+    );
+    ensure!(
+        path.join(".git").exists() && location.is_ok_and(|value| value == "true"),
+        "{} is not a checkout",
+        path.display()
+    );
+    let origin = git(path, &["remote", "get-url", "origin"])?;
+    let matches = layout::parse(&origin).is_ok_and(|slug| {
+        slug.host.is_some()
+            && slug.owner == repo.owner
+            && slug.name == repo.name
+            && slug
+                .resolve(ctx)
+                .is_ok_and(|resolved| resolved.forge == repo.forge)
+    });
+    ensure!(
+        matches,
+        "Origin at {} does not match {}",
+        path.display(),
+        repo.qualified()
+    );
+    layout::write_path(path)
+}
+
 pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let mut failed = 0;
-    for s in a.get_many::<String>("slug").unwrap() {
+    let slugs = a.get_many::<String>("slug").unwrap();
+    let single = slugs.len() == 1;
+    for s in slugs {
         let res = (|| -> Result<()> {
             let r = layout::parse(s)?.resolve(ctx)?;
             if r.path.exists() {
+                if single {
+                    write_clone_path(ctx, &r)?;
+                }
                 eprintln!("Already cloned at {}", r.path.display());
                 return Ok(());
             }
@@ -182,6 +218,9 @@ pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             );
             layout::invalidate()?;
             eprintln!("Cloned {}", r.qualified());
+            if single {
+                write_clone_path(ctx, &r)?;
+            }
             Ok(())
         })();
         if let Err(e) = res {

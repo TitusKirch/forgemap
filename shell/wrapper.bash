@@ -1,8 +1,7 @@
 # forgemap shell integration — drop into your ~/.zshrc / ~/.bashrc:
 #   eval "$(forgemap shell-init)"
 #
-# Wraps the forgemap binary so that `FORGEMAP_WRAPPER cd <slug>` actually changes
-# directory in this shell. All other subcommands fall through unchanged.
+# Changes directory here after cd, worktree selection, or a successful single-repository clone.
 
 FORGEMAP_WRAPPER() {
   if [ "$1" = "cd" ]; then
@@ -24,6 +23,16 @@ FORGEMAP_WRAPPER() {
     target=$(command forgemap "$@") || return $?
     [ -n "$target" ] && builtin cd "$target"
     return
+  fi
+  if [ "$1" = "clone" ]; then
+    local target code=0
+    target=$(command forgemap "$@") || code=$?
+    if [[ $code == 0 && $target == /* && -e "$target/.git" ]]; then
+      builtin cd -- "$target"
+      return
+    fi
+    [ -z "$target" ] || printf '%s\n' "$target"
+    return "$code"
   fi
   command forgemap "$@"
 }

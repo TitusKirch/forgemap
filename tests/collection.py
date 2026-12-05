@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -496,6 +497,82 @@ class Collection(unittest.TestCase):
             self.assertEqual(self.git(target, "remote", "get-url", "origin"), expected)
             self.assertIn("already where origin points", self.cli("move", cwd=target).stdout)
 
+    def test_single_clone_prints_the_checkout_path(self):
+        self.cli("config", "init")
+        repo = self.repo("comGithub/team/present", "git@github.com:team/present.git")
+        result = self.cli("clone", "team/present")
+        self.assertEqual(result.stdout, f"{repo}\n")
+        self.assertIn("Already cloned", result.stderr)
+
+    def test_single_clone_preserves_checkout_path_bytes(self):
+        parent = self.root / os.fsdecode(b"root-\xff")
+        parent.mkdir()
+        self.cli("config", "init", cwd=parent)
+        repo = self.repo(parent / "comGithub/team/present", "https://github.com/team/present")
+        result = subprocess.run(
+            [os.environ["FORGEMAP_FIXTURE_BINARY"], "clone", "team/present"],
+            env=self.env, cwd=parent, capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, os.fsencode(repo) + b"\n")
+
+    def test_shell_clone_enters_one_checkout_and_preserves_batch_and_path(self):
+        config = self.root / "custom.json"
+        config.write_text(json.dumps({"root": "my\nrepos"}))
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        self.tool(
+            "gh",
+            'git init -q "$4" && git -C "$4" remote add origin "https://github.com/${3}.git"',
+        )
+        for shell in ("bash", "zsh", "fish"):
+            executable = shutil.which(shell)
+            if not executable:
+                continue
+            with self.subTest(shell=shell):
+                wrapper = self.cli("shell-init", shell, "--name", "fm").stdout
+                script = wrapper + f"""
+fm clone --config custom.json team/{shell} || exit 1
+pwd
+builtin cd "$HOME/.." || exit 1
+fm clone team/{shell} --config=custom.json || exit 1
+pwd
+builtin cd "$HOME/.." || exit 1
+fm clone team/{shell} team/two --config custom.json || exit 1
+pwd
+fm path --config custom.json team/{shell} || exit 1
+pwd
+"""
+                out = subprocess.run(
+                    [executable, "-c", script], env=self.env, cwd=self.root, capture_output=True,
+                    text=True, timeout=30,
+                )
+                self.assertEqual(out.returncode, 0, out.stderr)
+                one = str(self.root / f"my\nrepos/comGithub/team/{shell}")
+                self.assertEqual(
+                    out.stdout, "\n".join([one, one, str(self.root), one, str(self.root), ""])
+                )
+
+    def test_clone_never_enters_a_different_or_missing_checkout(self):
+        self.cli("config", "init")
+        repo = self.repo("comGithub/team/present", "https://github.com/wrong/present.git")
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        wrapper = self.cli("shell-init", "bash", "--name", "fm").stdout
+        for origin in (
+            "https://github.com/wrong/present.git",
+            "https://other.example/team/present.git",
+            "team/present",
+        ):
+            self.git(repo, "remote", "set-url", "origin", origin)
+            out = subprocess.run(
+                ["bash", "-c", wrapper + "\nfm clone team/present; pwd"],
+                env=self.env, cwd=self.root, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(out.stdout, f"{self.root}\n")
+        self.git(repo, "remote", "remove", "origin")
+        self.assertEqual(self.cli("clone", "team/present", code=1).stdout, "")
+        (self.root / "comGithub/team/plain").mkdir()
+        self.assertEqual(self.cli("clone", "team/plain", code=1).stdout, "")
+
     def test_batch_clone_continues_after_adapter_failure_and_skips_existing_repos(self):
         config = self.root / "forgemap.config.json"
         config.write_text(
@@ -511,7 +588,12 @@ class Collection(unittest.TestCase):
         )
         (self.root / "github/team/present/.git").mkdir(parents=True)
         self.tool("gh", 'echo "$*" >> "$HOME/gh-args"; exit 1')
-        self.tool("git", 'echo "$*" >> "$HOME/git-args"; mkdir -p "$3/.git"')
+        self.tool(
+            "git",
+            'if [ "$1" != clone ]; then command -p git "$@"; exit $?; fi\n'
+            'echo "$*" >> "$HOME/git-args"\n'
+            'command -p git init -q "$3" && command -p git -C "$3" remote add origin "$2"',
+        )
         result = self.cli(
             "clone",
             "hub:team/present",

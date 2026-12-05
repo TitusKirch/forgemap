@@ -78,6 +78,8 @@ Already installed? `forgemap self-update` checks the registry, tells you which p
 
 `forgemap cd` resolves the slug, walks/picks across your cloned repos, and actually changes directory because the shell wrapper from `shell-init` intercepts it before the binary runs. The wrapper also changes directory for `forgemap wt [branch]`. Use `forgemap cd owner/repo@branch` to jump directly to a linked checkout. Hacking on forgemap itself? See [CONTRIBUTING.md → Trying the CLI locally](CONTRIBUTING.md#trying-the-cli-locally).
 
+With the shell wrapper, cloning one slug changes into its checkout, including an existing clone whose origin matches. The binary prints the checkout path on stdout. Batch clones leave the shell in its starting directory.
+
 <details>
 <summary><strong>All commands</strong> — clone, cd, path, list, pick, open, sync/status, import, cleanup, delete, move, validate, shell-init, config, forge, info, self-update</summary>
 
