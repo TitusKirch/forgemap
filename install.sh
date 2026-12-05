@@ -2,7 +2,7 @@
 # Download this entire file from a trusted source revision before running it.
 set -eu
 PUBKEY='PLACEHOLDER_FORGEMAP_MINISIGN_PUBLIC_KEY'
-repo=https://github.com/TitusKirch/forgemap
+repo=https://github.com/kirchDev/forgemap
 die() { printf '%s\n' "$*" >&2; exit 1; }
 fetch() {
     curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 120 -fsSL "$1" -o "$2"

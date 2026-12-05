@@ -37,6 +37,19 @@ class Distribution(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                     self.assertNotEqual(result.returncode, 0)
 
+    def test_every_channel_names_the_canonical_repository(self):
+        # GitHub redirects a transferred repository, but the installer's latest
+        # check, npm provenance and the attestation signer compare it exactly.
+        repo = "https://github.com/kirchDev/forgemap"
+        cargo = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
+        self.assertEqual(cargo["repository"], repo)
+        package = json.loads((ROOT / "package.json").read_text())
+        self.assertEqual(package["repository"]["url"], f"git+{repo}.git")
+        self.assertIn(f"\nrepo={repo}\n", (ROOT / "install.sh").read_text())
+        release = (ROOT / "src/release.rs").read_text()
+        self.assertIn('"https://api.github.com/repos/kirchDev/forgemap"', release)
+        self.assertIn(f'"{repo}/releases/download"', release)
+
     def test_placeholder_stops_installer(self):
         source = (ROOT / "install.sh").read_text()
         key = (ROOT / "minisign.pub").read_text().splitlines()[1]

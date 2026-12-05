@@ -17,7 +17,7 @@ After the first native release, choose one of these channels.
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   curl -q --proto '=https' --proto-redir '=https' -fsSL \
-    "https://raw.githubusercontent.com/TitusKirch/forgemap/${commit:?}/install.sh" \
+    "https://raw.githubusercontent.com/kirchDev/forgemap/${commit:?}/install.sh" \
     -o "$tmp/install.sh"
   sh "$tmp/install.sh" --version "${version:?}"
 )
@@ -45,7 +45,7 @@ During the Rust port, `dev` keeps its release-owned npm version and manifest at 
 
 ## Distribution review evidence
 
-The maintainer designated the public remediation commits in gitignore-sync PR #52 as the reference for these 21 findings. Row numbers identify the entries below. Each row links the upstream fix to the corresponding forgemap behavior or explains why the affected interface is absent. [Maintainer decision](https://github.com/TitusKirch/forgemap/issues/150#issuecomment-7416168418) · [Upstream PR](https://github.com/kirchDev/gitignore-sync/pull/52)
+The maintainer designated the public remediation commits in gitignore-sync PR #52 as the reference for these 21 findings. Row numbers identify the entries below. Each row links the upstream fix to the corresponding forgemap behavior or explains why the affected interface is absent. [Maintainer decision](https://github.com/kirchDev/forgemap/issues/150#issuecomment-7416168418) · [Upstream PR](https://github.com/kirchDev/gitignore-sync/pull/52)
 
 | Row | Upstream finding or failure                                                                                                         | forgemap evidence                                                                                                                                                                                   |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

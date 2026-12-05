@@ -5,8 +5,8 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 ## Reporting issues
 
 - **Questions, ideas, possible bugs**: the [Discord forum](https://discord.kirch.dev/).
-- **Confirmed bugs**: a [Bug report](https://github.com/TitusKirch/forgemap/issues/new?template=bug_report.yml), with a minimal reproduction.
-- **Features**: a [Feature request](https://github.com/TitusKirch/forgemap/issues/new?template=feature_request.yml).
+- **Confirmed bugs**: a [Bug report](https://github.com/kirchDev/forgemap/issues/new?template=bug_report.yml), with a minimal reproduction.
+- **Features**: a [Feature request](https://github.com/kirchDev/forgemap/issues/new?template=feature_request.yml).
 - **Security vulnerabilities**: **never** a public issue — follow [SECURITY.md](SECURITY.md).
 
 ## Development setup

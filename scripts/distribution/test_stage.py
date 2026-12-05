@@ -143,7 +143,7 @@ class SignedStage(unittest.TestCase):
         (self.root / "src").mkdir()
         (self.root / "src/main.rs").write_text("fn main() {}")
         manifest = self.root / "Cargo.toml"
-        manifest.write_text(manifest.read_text().replace("https://github.com/TitusKirch/forgemap",
+        manifest.write_text(manifest.read_text().replace("https://github.com/kirchDev/forgemap",
                                                          f"http://127.0.0.1:{server.server_port}"))
         dest = self.root / "install"
         dest.mkdir()

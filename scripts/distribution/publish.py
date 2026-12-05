@@ -14,7 +14,7 @@ from stage import ROOT, npm_packages, verify
 
 
 def read(url, missing_ok=False):
-    request = Request(url, headers={"User-Agent": "forgemap-release (github.com/TitusKirch/forgemap)"})
+    request = Request(url, headers={"User-Agent": "forgemap-release (github.com/kirchDev/forgemap)"})
     try:
         with urlopen(request, timeout=60) as response:
             return response.read()

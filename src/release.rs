@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 /// The release key, as committed in minisign.pub.
 const RELEASE_KEY_FILE: &str = include_str!("../minisign.pub");
 
-const API: &str = "https://api.github.com/repos/TitusKirch/forgemap";
-const DOWNLOADS: &str = "https://github.com/TitusKirch/forgemap/releases/download";
+const API: &str = "https://api.github.com/repos/kirchDev/forgemap";
+const DOWNLOADS: &str = "https://github.com/kirchDev/forgemap/releases/download";
 /// How long asking for the latest version may take, redirects included.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long downloading an archive, its SHA256SUMS and its signature may

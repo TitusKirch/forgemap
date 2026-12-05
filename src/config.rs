@@ -389,7 +389,7 @@ fn write_new(cfg: &Config, target: &Path, force: bool) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     writeln!(
         tmp,
-        "# yaml-language-server: $schema=https://github.com/TitusKirch/forgemap/releases/latest/download/forgemap.schema.json"
+        "# yaml-language-server: $schema=https://github.com/kirchDev/forgemap/releases/latest/download/forgemap.schema.json"
     )?;
     write!(tmp, "{}", serde_saphyr::to_string(cfg)?)?;
     if force {

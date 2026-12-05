@@ -11,7 +11,7 @@ const platform = `${process.platform}-${process.arch}`;
 const name = `@kirchdev/forgemap-${platform}`;
 function fail(message) {
   console.error(
-    `${message}\nSee the install.sh instructions at https://github.com/TitusKirch/forgemap/blob/HEAD/docs/distribution.md#installation`
+    `${message}\nSee the install.sh instructions at https://github.com/kirchDev/forgemap/blob/HEAD/docs/distribution.md#installation`
   );
   process.exit(1);
 }

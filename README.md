@@ -6,7 +6,7 @@
 
 [![npm Version](https://img.shields.io/npm/v/forgemap.svg?style=flat-square&color=4f46e5)](https://www.npmjs.com/package/forgemap)
 [![Downloads](https://img.shields.io/npm/dm/forgemap.svg?style=flat-square&color=4f46e5)](https://www.npmjs.com/package/forgemap)
-[![Tests](https://img.shields.io/github/actions/workflow/status/TitusKirch/forgemap/ci.yml?branch=main&style=flat-square&label=tests)](https://github.com/TitusKirch/forgemap/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/github/actions/workflow/status/kirchDev/forgemap/ci.yml?branch=main&style=flat-square&label=tests)](https://github.com/kirchDev/forgemap/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/npm/l/forgemap.svg?style=flat-square&color=10b981)](LICENSE)
 
 ![forgemap demo](.github/assets/demo.gif)
@@ -47,7 +47,7 @@ With curl and minisign on PATH, set `commit` to the trusted full release commit 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   curl -q --proto '=https' --proto-redir '=https' -fsSL \
-    "https://raw.githubusercontent.com/TitusKirch/forgemap/${commit:?}/install.sh" -o "$tmp/install.sh"
+    "https://raw.githubusercontent.com/kirchDev/forgemap/${commit:?}/install.sh" -o "$tmp/install.sh"
   sh "$tmp/install.sh" --version "${version:?}"
 )
 ```
@@ -85,7 +85,7 @@ Already installed? `forgemap self-update` checks the registry, tells you which p
 
 ```bash
 forgemap clone kirchDev/laravel-pbac     # default forge
-forgemap clone github:TitusKirch/forgemap
+forgemap clone github:kirchDev/forgemap
 forgemap clone https://github.com/foo/bar
 forgemap clone https://github.com/foo/bar --ssh   # SSH remote, whatever form the input takes
 forgemap clone owner/a https://github.com/owner/b git@gitlab.com:group/c.git   # several at once
@@ -265,7 +265,7 @@ Interactive commands can show a cached update notice on stderr once per day. A d
 `forgemap config init` writes `forgemap.config.yaml`. Add entries under `forges` for additional servers.
 
 ```yaml
-# yaml-language-server: $schema=https://github.com/TitusKirch/forgemap/releases/latest/download/forgemap.schema.json
+# yaml-language-server: $schema=https://github.com/kirchDev/forgemap/releases/latest/download/forgemap.schema.json
 root: .
 defaultForge: github
 forges:

@@ -12,15 +12,15 @@
     "github",
     "repository-management"
   ],
-  "homepage": "https://github.com/TitusKirch/forgemap#readme",
+  "homepage": "https://github.com/kirchDev/forgemap#readme",
   "bugs": {
-    "url": "https://github.com/TitusKirch/forgemap/issues"
+    "url": "https://github.com/kirchDev/forgemap/issues"
   },
   "license": "MIT",
   "author": "Titus Kirch <titus.kirch@kirch.dev>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TitusKirch/forgemap.git"
+    "url": "git+https://github.com/kirchDev/forgemap.git"
   },
   "type": "module",
   "private": true,
