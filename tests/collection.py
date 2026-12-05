@@ -807,9 +807,13 @@ Get-Content -LiteralPath $PROFILE
         broken = outer / "comGithub/team/broken"
         (broken / ".git").mkdir(parents=True)
         (broken / "notes").write_text("keep")
+        git_config = outer / ".git/config"
+        initial = git_config.read_bytes()
         report = self.cli("validate", "--fix", "--yes", "--json", code=1)
         self.assertIn(str(broken), report.stdout)
         self.assertIn("inspect", report.stdout.lower())
+        self.cli("move", str(broken), "--no-remote-check", code=1)
+        self.assertEqual(git_config.read_bytes(), initial)
         self.assertEqual((broken / "notes").read_text(), "keep")
         self.assertFalse((outer / "comGithub/outer/project").exists())
 
@@ -885,6 +889,43 @@ Get-Content -LiteralPath $PROFILE
         self.cli("move", "../plain", cwd=target, code=1)
         self.cli("move", str(plain), code=1)
         self.assertTrue(plain.exists())
+
+    def test_adopt_preserves_a_literal_dash_in_the_git_namespace(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "defaultForge": "local",
+            "forges": {"local": {"type": "git", "host": "git.example.org", "dir": "forge"}},
+        }))
+        origin = "ssh://git@git.example.org/group/-/tool.git"
+        outside = self.repo("external", origin)
+        head = self.git(outside, "rev-parse", "HEAD")
+
+        self.cli("move", str(outside), "--no-remote-check")
+
+        adopted = self.root / "forge/group/-/tool"
+        self.assertFalse(outside.exists())
+        self.assertEqual(self.git(adopted, "rev-parse", "HEAD"), head)
+        self.assertEqual(self.git(adopted, "remote", "get-url", "origin"), origin)
+
+    @unittest.skipUnless(os.name == "posix", "colon in a Unix collection path")
+    def test_validate_and_move_repair_a_checkout_under_a_colon_path(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "root": "source:collection",
+            "defaultForge": "local",
+            "forges": {"local": {"type": "git", "host": "git.example.org", "dir": "forge"}},
+        }))
+        for command in ("validate", "move"):
+            with self.subTest(command=command):
+                origin = f"ssh://git@git.example.org/group/{command}.git"
+                old = self.repo(f"source:collection/forge/group/{command}-old", origin)
+                (old / "notes").write_text("keep")
+                if command == "validate":
+                    self.cli("validate", "--fix", "--yes")
+                else:
+                    self.cli("move", str(old), "--no-remote-check")
+                target = old.with_name(command)
+                self.assertFalse(old.exists())
+                self.assertEqual((target / "notes").read_text(), "keep")
+                self.assertEqual(self.git(target, "remote", "get-url", "origin"), origin)
 
     def test_failed_worktree_repair_restores_the_original_checkout(self):
         old = self.repo("comGithub/team/old", "git@github.com:team/new.git")
