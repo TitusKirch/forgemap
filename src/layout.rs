@@ -40,6 +40,13 @@ impl Repo {
     pub fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.name)
     }
+    pub fn identity(&self, ctx: &Loaded) -> (String, String) {
+        let mut slug = self.slug();
+        if ctx.cfg.forges[&self.forge].kind == "github" {
+            slug.make_ascii_lowercase();
+        }
+        (self.forge.clone(), slug)
+    }
     pub fn qualified(&self) -> String {
         format!("{}:{}", self.forge, self.slug())
     }

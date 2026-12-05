@@ -947,7 +947,7 @@ Get-Content -LiteralPath $PROFILE
 echo "$GH_HOST|$*" >> "$HOME/calls"
 case "$1 $2" in
     "repo create") echo "https://github.com/$3";;
-    "repo clone") git init -q "$4" && git -C "$4" remote add origin "https://github.com/$3.git";;
+    "repo clone") git init -q "$4" && git -C "$4" remote add origin "https://github.com/Team/Demo.git";;
     *) exit 99;;
 esac
 """)
@@ -955,6 +955,7 @@ esac
         target = self.root / "comGithub/team/demo"
         self.assertEqual(out.stdout, f"{target}\n")
         self.assertTrue((target / ".git").is_dir())
+        self.assertEqual(self.cli("clone", "github:team/demo").stdout, f"{target}\n")
         calls = (self.home / "calls").read_text().splitlines()
         self.assertEqual(calls, [
             "github.com|repo create team/demo --private",
@@ -997,9 +998,9 @@ echo "$*" >> "$HOME/calls"
 test "$GITLAB_HOST" = git.example:8443 || exit 98
 echo "$*" >> "$HOME/calls"
 case "$*" in
-    *"namespaces/team%2Fsub"*) echo '{"id":7,"full_path":"team/sub"}';;
-    *"projects/team%2Ftemplates%2Fbase"*) echo '{"id":8,"namespace":{"id":9,"full_path":"team/templates"}}';;
-    *"projects/42/import"*) echo '{"import_status":"finished"}';;
+    *"namespaces/TEAM%2Fsub"*) echo '{"id":7,"full_path":"team/sub"}';;
+    *"projects/Team%2Ftemplates%2Fbase"*) echo '{"id":8,"namespace":{"id":9,"full_path":"team/templates"}}';;
+    *"projects/42/import"*) echo '{"import_status":"finished","failed_relations":[]}';;
     *"--method POST"*) echo '{"id":42}';;
     *) exit 44;;
 esac
@@ -1007,11 +1008,11 @@ esac
         calls = self.home / "calls"
         for args, required in [
             (["--readme", "--description", "A team tool"], ["initialize_with_readme=true", "description=A team tool", "visibility=private"]),
-            (["--internal", "--template", "team/templates/base"], ["template_project_id=8", "group_with_project_templates_id=9", "use_custom_template=true", "visibility=internal"]),
+            (["--internal", "--template", "Team/templates/base"], ["template_project_id=8", "group_with_project_templates_id=9", "use_custom_template=true", "visibility=internal"]),
             (["--template", "builtin:rails"], ["template_name=rails"]),
             (["--public", "--template", "import:team/seed"], ["import_url=https://git.example:8443/team/seed.git", "visibility=public"]),
         ]:
-            self.cli("create", "lab:team/sub/new", "--no-clone", *args)
+            self.cli("create", "lab:TEAM/sub/new", "--no-clone", *args)
             lines = calls.read_text().splitlines()
             post, = [line for line in lines if "--method POST" in line]
             for field in [*required, "namespace_id=7", "name=new", "path=new"]:
@@ -1035,7 +1036,7 @@ esac
 echo "$*" >> "$HOME/calls"
 case "$*" in
     *"namespaces/team"*) echo '{"id":7,"full_path":"team"}';;
-    *"projects/templates%2Fbase"*) echo '{"id":8}';;
+    *"projects/templates%2Fbase"*) echo '{"id":8,"namespace":{"full_path":"templates"}}';;
     *"--method POST"*) echo '{"id":42}';;
     *"projects/42/import"*) cat "$HOME/status"; echo '{"import_status":"finished"}' > "$HOME/status";;
     *) exit 44;;
@@ -1045,6 +1046,15 @@ esac
         for state in ["none", "failed"]:
             status.write_text(json.dumps({"import_status": state}))
             out = self.cli("create", "lab:team/demo", "--template", "templates/base", code=1)
+            self.assertIn("forgemap clone lab:team/demo", out.stderr)
+        for args in [[], ["--no-clone"]]:
+            status.write_text(json.dumps({
+                "import_status": "finished",
+                "failed_relations": [{"relation_name": "repository"}, {"relation_name": "issues"}],
+            }))
+            out = self.cli("create", "lab:team/demo", "--template", "templates/base", *args, code=1)
+            self.assertIn("repository", out.stderr)
+            self.assertIn("issues", out.stderr)
             self.assertIn("forgemap clone lab:team/demo", out.stderr)
         status.write_text(json.dumps({"import_status": "started"}))
         self.cli("create", "lab:team/demo", "--template", "templates/base", "--no-clone")
@@ -1073,6 +1083,8 @@ esac
             with self.subTest(remote=remote):
                 self.git(repo, "config", "remote.origin.url", remote)
                 self.assertEqual(self.cli("clone", "two:team/demo").stdout, f"{repo}\n")
+        self.git(repo, "config", "remote.origin.url", "https://forge.example/Team/Demo.git")
+        self.assertEqual(self.cli("clone", "two:team/demo", code=1).stdout, "")
         self.git(repo, "config", "remote.origin.url", "https://forge.example:8443/team/demo")
         self.assertEqual(self.cli("clone", "two:team/demo", code=1).stdout, "")
         self.git(repo, "config", "remote.origin.url", "two:team/demo")

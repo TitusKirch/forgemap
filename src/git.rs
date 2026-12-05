@@ -197,7 +197,7 @@ fn write_clone_path(ctx: &Loaded, repo: &Repo) -> Result<()> {
     let origin = checkout_git(path, &["remote", "get-url", "origin"])?;
     let remote = layout::resolve_remote(ctx, &origin, Some(&repo.forge))?;
     ensure!(
-        remote.forge == repo.forge && remote.owner == repo.owner && remote.name == repo.name,
+        remote.identity(ctx) == repo.identity(ctx),
         "Origin at {} does not match {}",
         path.display(),
         repo.qualified()

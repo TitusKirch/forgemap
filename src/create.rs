@@ -113,7 +113,9 @@ fn gitlab_template(forge: &Forge, template: &str, owner: &str, create: &mut Comm
         ]);
         // A group template lives directly in its owner's configured template subgroup.
         // An instance template uses the instance configuration without a group selector.
-        let (source_namespace, _) = template.rsplit_once('/').unwrap();
+        let source_namespace = source["namespace"]["full_path"]
+            .as_str()
+            .context("Missing template namespace path")?;
         if let Some((parent, _)) = source_namespace.rsplit_once('/')
             && (owner == parent
                 || owner
@@ -135,7 +137,23 @@ fn wait_for_import(forge: &Forge, project_id: u64) -> Result<()> {
     loop {
         let import = response(api(forge, &endpoint)?)?;
         match import["import_status"].as_str() {
-            Some("finished") => return Ok(()),
+            Some("finished") => {
+                if let Some(failures) = import.get("failed_relations").filter(|v| !v.is_null()) {
+                    let relations = failures
+                        .as_array()
+                        .context("Invalid GitLab failed_relations")?;
+                    ensure!(
+                        relations.is_empty(),
+                        "GitLab template import incomplete. Failed relations: {}",
+                        relations
+                            .iter()
+                            .map(|r| r["relation_name"].as_str().unwrap_or("unknown"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
+                return Ok(());
+            }
             Some("scheduled" | "started" | "created") if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_secs(1));
             }
@@ -153,10 +171,11 @@ fn wait_for_import(forge: &Forge, project_id: u64) -> Result<()> {
 fn gitlab(forge: &Forge, repo: &layout::Repo, a: &ArgMatches) -> Result<()> {
     let namespace = response(api(forge, &format!("namespaces/{}", encoded(&repo.owner)))?)
         .with_context(|| format!("Cannot resolve existing namespace {}", repo.owner))?;
+    let owner = namespace["full_path"]
+        .as_str()
+        .context("Missing GitLab namespace path")?;
     ensure!(
-        namespace["full_path"]
-            .as_str()
-            .is_some_and(|p| p.eq_ignore_ascii_case(&repo.owner)),
+        owner.eq_ignore_ascii_case(&repo.owner),
         "GitLab returned a different namespace for {}",
         repo.owner
     );
@@ -191,7 +210,7 @@ fn gitlab(forge: &Forge, repo: &layout::Repo, a: &ArgMatches) -> Result<()> {
     }
     let template = strarg(a, "template");
     if let Some(t) = template {
-        gitlab_template(forge, t, &repo.owner, &mut create)?;
+        gitlab_template(forge, t, owner, &mut create)?;
     }
     let project = response(create)
         .with_context(|| format!("Could not create {} on GitLab", repo.qualified()))?;
