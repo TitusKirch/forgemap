@@ -214,8 +214,16 @@ class Collection(unittest.TestCase):
         (self.root / "comGithub/team/other/.git").mkdir(parents=True)
         cached = self.cli("status", "--format", "json").stdout
         self.assertEqual([r["repo"] for r in json.loads(cached)], ["tool"])
+        # A warm cache written by the old depth-first scanner must be rebuilt.
+        cache = self.home / ".cache/forgemap/scan-native-v1.json"
+        old = json.loads(cache.read_text())
+        old["version"] = 1
+        cache.write_text(json.dumps(old))
+        self.assertEqual([r["repo"] for r in json.loads(self.cli("status", "--format", "json").stdout)],
+                         ["other", "tool"])
+        (self.root / "comGithub/team/third/.git").mkdir(parents=True)
         self.env["FORGEMAP_CACHE_TTL_MS"] = "0"
-        self.assertEqual(len(json.loads(self.cli("status", "--format", "json").stdout)), 2)
+        self.assertEqual(len(json.loads(self.cli("status", "--format", "json").stdout)), 3)
         self.assertIn("Multiple matching", self.cli("pick", code=1).stderr)
 
     def test_cleanup_rechecks_remote_and_removes_only_eligible_checkouts(self):

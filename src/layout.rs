@@ -8,6 +8,7 @@ use nucleo_matcher::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::VecDeque,
     env, fs,
     io::{IsTerminal, Write},
     path::{Path, PathBuf},
@@ -48,12 +49,13 @@ pub struct Layout {
     pub repos: Vec<Repo>,
     pub hints: Vec<(PathBuf, String)>,
 }
-fn walk(out: &mut Layout, alias: &str, base: &Path, rel: &Path, depth: usize) {
+fn inspect(out: &mut Layout, alias: &str, base: &Path, rel: &Path) -> Option<Vec<PathBuf>> {
+    let depth = rel.components().count();
     let path = base.join(rel);
     if depth > MAX_DEPTH {
         out.hints
             .push((path, format!("is deeper than {MAX_DEPTH} levels")));
-        return;
+        return None;
     }
     if path.join(".git").symlink_metadata().is_ok() {
         if depth < 2 {
@@ -67,7 +69,7 @@ fn walk(out: &mut Layout, alias: &str, base: &Path, rel: &Path, depth: usize) {
                 path,
             });
         }
-        return;
+        return None;
     }
     let mut dirs = fs::read_dir(&path)
         .into_iter()
@@ -76,18 +78,86 @@ fn walk(out: &mut Layout, alias: &str, base: &Path, rel: &Path, depth: usize) {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.file_name())
         .collect::<Vec<_>>();
-    dirs.sort();
+    // JavaScript's Array.sort compares UTF-16 code units, including case and punctuation.
+    dirs.sort_by(|a, b| {
+        a.to_string_lossy()
+            .encode_utf16()
+            .cmp(b.to_string_lossy().encode_utf16())
+    });
     if dirs.is_empty() && depth > 0 {
         out.hints.push((path, "holds no git repo".into()));
     }
-    for d in dirs {
-        walk(out, alias, base, &rel.join(d), depth + 1)
+    Some(dirs.into_iter().map(|name| rel.join(name)).collect())
+}
+
+// S0 walks up to 32 siblings concurrently in each directory. With one filesystem
+// worker, reads complete in submission order. A namespace awaits its stat before
+// submitting child reads, and frees its parent's slot only after its subtree finishes.
+const SIBLING_LIMIT: usize = 32;
+
+struct Branch {
+    parent: Option<usize>,
+    remaining: std::vec::IntoIter<PathBuf>,
+    active: usize,
+}
+
+enum Visit {
+    Read(PathBuf, Option<usize>),
+    Open(usize),
+}
+
+fn walk(out: &mut Layout, alias: &str, base: &Path) {
+    let mut branches = Vec::<Branch>::new();
+    let mut queue = VecDeque::from([Visit::Read(PathBuf::new(), None)]);
+    while let Some(visit) = queue.pop_front() {
+        let mut parent = match visit {
+            Visit::Open(id) => {
+                let branch = &mut branches[id];
+                for child in branch.remaining.by_ref().take(SIBLING_LIMIT) {
+                    queue.push_back(Visit::Read(child, Some(id)));
+                    branch.active += 1;
+                }
+                if branch.active > 0 {
+                    continue;
+                }
+                branch.parent
+            }
+            Visit::Read(rel, parent) => {
+                if let Some(children) = inspect(out, alias, base, &rel) {
+                    queue.push_back(Visit::Open(branches.len()));
+                    branches.push(Branch {
+                        parent,
+                        remaining: children.into_iter(),
+                        active: 0,
+                    });
+                    continue;
+                }
+                parent
+            }
+        };
+        // One subtree finished. Refill that sibling slot or retire the parent.
+        while let Some(id) = parent {
+            let branch = &mut branches[id];
+            if let Some(next) = branch.remaining.next() {
+                queue.push_back(Visit::Read(next, Some(id)));
+                break;
+            }
+            branch.active -= 1;
+            if branch.active > 0 {
+                break;
+            }
+            parent = branch.parent;
+        }
     }
 }
+
 pub fn scan(ctx: &Loaded) -> Result<Layout> {
     let mut out = Layout::default();
     for (alias, f) in &ctx.cfg.forges {
-        walk(&mut out, alias, &ctx.root()?.join(&f.dir), Path::new(""), 0);
+        let first_hint = out.hints.len();
+        walk(&mut out, alias, &ctx.root()?.join(&f.dir));
+        // Validate previews the first few diagnostics in directory order.
+        out.hints[first_hint..].sort_by(|a, b| a.0.cmp(&b.0));
     }
     Ok(out)
 }
@@ -127,7 +197,7 @@ pub fn cached_in(ctx: &Loaded, base: &Path, ttl_ms: u64) -> Result<Vec<Repo>> {
     if let Some(c) = fs::read(&file)
         .ok()
         .and_then(|b| serde_json::from_slice::<Cache>(&b).ok())
-        && c.version == 1
+        && c.version == 2
         && c.root == root
         && c.forges == forges
         && now.checked_sub(c.written).is_some_and(|age| age < ttl_ms)
@@ -135,7 +205,7 @@ pub fn cached_in(ctx: &Loaded, base: &Path, ttl_ms: u64) -> Result<Vec<Repo>> {
         return Ok(c.repos);
     }
     let c = Cache {
-        version: 1,
+        version: 2,
         root,
         forges,
         written: now,
