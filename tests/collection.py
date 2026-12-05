@@ -715,6 +715,29 @@ Get-Content -LiteralPath $PROFILE
         self.cli("open", "--web", "plain:g/sub/r")
         self.assertEqual((self.home / "opened").read_text(), "https://web.example:9443/projects/g/sub/r\n")
 
+    def test_open_preserves_literal_dash_in_plain_git_namespace(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({"forges": {"plain": {
+            "type": "git", "host": "git.example", "dir": "plain",
+            "webBase": "https://browse.example/repos"
+        }}}))
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        origin = "https://git.example/dept/team/-/repo.git"
+        checkout = self.repo("plain/dept/team/-/repo", origin)
+        expected = "https://browse.example/repos/dept/team/-/repo\n"
+        opened = self.home / "opened"
+        for opener in ["xdg-open", "open"]:
+            self.tool(opener, 'echo "$1" > "$HOME/opened"')
+
+        for args in [("plain:dept/team/-/repo",), (origin,), ()]:
+            with self.subTest(args=args):
+                self.assertEqual(self.cli("open", "--print", *args, cwd=checkout).stdout, expected)
+        self.assertFalse(opened.exists())
+        self.cli("open", cwd=checkout)
+        self.assertEqual(opened.read_text(), f"{checkout}\n")
+        self.cli("open", "--web", cwd=checkout)
+        self.assertEqual(opened.read_text(), expected)
+
     def test_open_keeps_credentials_out_of_urls_and_errors(self):
         config = self.root / "forgemap.config.json"
         config.write_text("{}")
