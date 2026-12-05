@@ -1,0 +1,80 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn cli(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_forgemap"))
+        .current_dir(dir)
+        .env_clear()
+        .envs(std::env::vars_os().filter(|(k, _)| k == "LLVM_PROFILE_FILE"))
+        .env("HOME", dir)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn first_forge_creates_a_yaml_config_with_only_that_forge() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli(
+        dir.path(),
+        &["forge", "add", "work", "--type", "gitlab", "--dir", "lab"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = cli(dir.path(), &["config", "show"]);
+    let show: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(show["config"]["defaultForge"], "work");
+    assert_eq!(show["config"]["forges"]["work"]["host"], "gitlab.com");
+    assert_eq!(show["config"]["forges"].as_object().unwrap().len(), 1);
+}
+
+#[test]
+fn help_and_invalid_arguments_have_distinct_exit_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let help = cli(dir.path(), &["help", "move"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--agents"));
+    for args in [vec!["nonsense"], vec!["cleanup", "--dryRun"]] {
+        let out = cli(dir.path(), &args);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn module_config_stops_without_execution_and_guides_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("forgemap.config.mjs"),
+        "throw Error('executed');",
+    )
+    .unwrap();
+    let out = cli(dir.path(), &["list"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("config migrate"));
+}
+
+#[test]
+fn clone_error_never_echoes_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli(
+        dir.path(),
+        &[
+            "clone",
+            "https://secret:private@elsewhere.test/group/repo?token=for-testing",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    for sensitive in ["secret", "private", "for-testing"] {
+        assert!(!text.contains(sensitive));
+    }
+}

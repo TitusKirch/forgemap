@@ -1,0 +1,426 @@
+use anyhow::{Context, Result, bail, ensure};
+use clap::ArgMatches;
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{IsTerminal, Write},
+    path::{Path, PathBuf},
+    str::FromStr,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Forge {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub host: String,
+    pub dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    pub root: PathBuf,
+    pub default_forge: String,
+    pub forges: IndexMap<String, Forge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            root: ".".into(),
+            default_forge: "github".into(),
+            protocol: None,
+            forges: IndexMap::from([(
+                "github".into(),
+                Forge {
+                    kind: "github".into(),
+                    host: "github.com".into(),
+                    dir: "comGithub".into(),
+                    protocol: None,
+                },
+            )]),
+        }
+    }
+}
+pub struct Loaded {
+    pub cfg: Config,
+    pub file: Option<PathBuf>,
+    pub dir: PathBuf,
+    pub source: &'static str,
+}
+pub fn home() -> Result<PathBuf> {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME is unset")
+}
+fn discover(dir: &Path) -> Result<Option<PathBuf>> {
+    let mut found = vec![];
+    for ext in [
+        "ts", "mts", "cts", "js", "mjs", "cjs", "json", "yaml", "yml",
+    ] {
+        let p = dir.join(format!("forgemap.config.{ext}"));
+        if p.is_file() {
+            found.push(p);
+        }
+    }
+    ensure!(
+        found.len() <= 1,
+        "Multiple config files in {}: {}",
+        dir.display(),
+        found
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    Ok(found.pop())
+}
+fn read(path: &Path, text: &str) -> Result<Value> {
+    match path.extension().and_then(|v| v.to_str()) {
+        Some("json") => Ok(serde_json::from_str(text)?),
+        Some("yaml" | "yml") => Ok(serde_saphyr::from_str(text)?),
+        _ => bail!(
+            "Run `npx --yes --package=forgemap@0.14.0 -- forgemap config migrate` to convert your TS/JS config."
+        ),
+    }
+}
+impl Loaded {
+    pub fn load(a: &ArgMatches) -> Result<Self> {
+        let cwd = env::current_dir()?;
+        let (file, source) = if let Some(p) = a.try_get_one::<PathBuf>("config").ok().flatten() {
+            (Some(cwd.join(p)), "flag")
+        } else if let Some(p) = env::var_os("FORGEMAP_CONFIG") {
+            (Some(cwd.join(p)), "env")
+        } else {
+            let mut found = None;
+            for d in cwd.ancestors() {
+                found = discover(d)?;
+                if found.is_some() {
+                    break;
+                }
+            }
+            if found.is_some() {
+                (found, "walk-up")
+            } else {
+                let global = env::var_os("XDG_CONFIG_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or(home()?.join(".config"));
+                let p = discover(&global.join("forgemap"))?;
+                let s = if p.is_some() { "global" } else { "default" };
+                (p, s)
+            }
+        };
+        let dir = file
+            .as_deref()
+            .and_then(Path::parent)
+            .unwrap_or(&cwd)
+            .to_owned();
+        let mut cfg = Config::default();
+        if let Some(p) = &file {
+            discover(&dir)?;
+            cfg = serde_json::from_value(read(
+                p,
+                &fs::read_to_string(p).with_context(|| p.display().to_string())?,
+            )?)?;
+            if cfg.forges.is_empty() {
+                cfg.forges = Config::default().forges;
+            }
+        }
+        Ok(Self {
+            cfg,
+            file,
+            dir,
+            source,
+        })
+    }
+    pub fn root(&self) -> Result<PathBuf> {
+        let root = &self.cfg.root;
+        let p = if let Ok(r) = root.strip_prefix("~") {
+            home()?.join(r)
+        } else {
+            self.dir.join(root)
+        };
+        Ok(std::path::absolute(p)?)
+    }
+}
+pub fn strarg<'a>(a: &'a ArgMatches, k: &str) -> Option<&'a str> {
+    a.try_get_one::<String>(k)
+        .ok()
+        .flatten()
+        .map(String::as_str)
+}
+pub fn flag(a: &ArgMatches, k: &str) -> bool {
+    a.try_get_one::<bool>(k)
+        .ok()
+        .flatten()
+        .copied()
+        .unwrap_or(false)
+}
+pub fn print_json(v: Value) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(&v)?);
+    Ok(())
+}
+
+fn yaml_patch(map: &yaml_edit::Mapping, before: &Value, after: &Value) -> Result<()> {
+    for k in before.as_object().context("Expected YAML mapping")?.keys() {
+        if after.get(k).is_none() {
+            map.remove(k.as_str());
+        }
+    }
+    for (k, v) in after.as_object().context("Expected YAML mapping")? {
+        if before.get(k) == Some(v) {
+            continue;
+        }
+        if v.is_object() {
+            if let Some(child) = map.get_mapping(k.as_str()) {
+                yaml_patch(&child, &before[k], v)?;
+            } else {
+                let child = yaml_edit::Mapping::new();
+                yaml_patch(&child, &json!({}), v)?;
+                map.set(k.as_str(), child);
+            }
+        } else {
+            map.set(k.as_str(), v.as_str().context("Expected forge field")?);
+        }
+    }
+    Ok(())
+}
+pub fn write_changes(path: &Path, original: &str, before: &Value, after: &Value) -> Result<()> {
+    let next = if path.extension().is_some_and(|s| s == "json") {
+        format!("{}\n", serde_json::to_string_pretty(after)?)
+    } else {
+        let file = yaml_edit::YamlFile::from_str(original)?;
+        let doc = file
+            .documents()
+            .next()
+            .context("Expected a YAML document")?;
+        yaml_patch(
+            &doc.as_mapping().context("Expected a mapping")?,
+            before,
+            after,
+        )?;
+        file.to_string()
+    };
+    ensure!(
+        read(path, &next)? == *after,
+        "Cannot safely update this document"
+    );
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Missing parent")?)?;
+    tmp.as_file()
+        .set_permissions(fs::metadata(path)?.permissions())?;
+    tmp.write_all(next.as_bytes())?;
+    ensure!(
+        fs::read_to_string(path)? == original,
+        "Config changed during edit"
+    );
+    tmp.persist(path)?;
+    Ok(())
+}
+pub fn edit(action: &str, a: &ArgMatches) -> Result<()> {
+    let explicit = a
+        .get_one::<PathBuf>("config")
+        .map(std::path::absolute)
+        .transpose()?;
+    let path = if action == "add" && explicit.as_ref().is_some_and(|p| !p.exists()) {
+        explicit
+    } else {
+        Loaded::load(a)?.file
+    };
+    let p = match path {
+        Some(p) => p,
+        None if action == "add" => env::current_dir()?.join("forgemap.config.yaml"),
+        None => bail!("No config file found. Run forgemap config init."),
+    };
+    let creating = !p.exists();
+    let (text, before) = if creating {
+        ensure!(
+            matches!(p.extension().and_then(|s| s.to_str()), Some("yml" | "yaml")),
+            "New configs use YAML"
+        );
+        (String::new(), json!({"root":".","forges":{}}))
+    } else {
+        let text = fs::read_to_string(&p)?;
+        let before = read(&p, &text)?;
+        (text, before)
+    };
+    let mut after = before.clone();
+    let tty = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let key = match strarg(a, "key") {
+        Some(v) => v.to_string(),
+        None if tty => dialoguer::Input::new()
+            .with_prompt("Forge key")
+            .interact_text()?,
+        None => bail!("Missing forge key"),
+    };
+    ensure!(!key.trim().is_empty(), "Forge key must not be empty");
+    let forges = after
+        .as_object_mut()
+        .context("Expected config object")?
+        .entry("forges")
+        .or_insert(json!({}))
+        .as_object_mut()
+        .context("Expected forges mapping")?;
+    match action {
+        "remove" => {
+            ensure!(forges.remove(&key).is_some(), "Unknown forge {key}");
+            if let Some(other) = strarg(a, "default") {
+                ensure!(forges.contains_key(other), "Unknown forge {other}");
+                after["defaultForge"] = json!(other);
+            }
+        }
+        "add" | "edit" => {
+            ensure!(
+                (action == "edit") == forges.contains_key(&key),
+                "Forge {key} {}",
+                if action == "edit" {
+                    "does not exist"
+                } else {
+                    "already exists"
+                }
+            );
+            let forge = forges.entry(key.as_str()).or_insert(json!({}));
+            for field in ["type", "host", "dir", "protocol"] {
+                if let Some(v) = strarg(a, field) {
+                    forge[field] = json!(v);
+                } else if tty && (field != "protocol" || forge["type"] == "git") {
+                    let current = forge[field].as_str().unwrap_or_default();
+                    let v: String = dialoguer::Input::new()
+                        .with_prompt(field)
+                        .default(current.into())
+                        .interact_text()?;
+                    if !v.is_empty() {
+                        forge[field] = json!(v);
+                    }
+                }
+            }
+            if action == "edit"
+                && !tty
+                && ["type", "host", "dir", "protocol"]
+                    .iter()
+                    .all(|k| strarg(a, k).is_none())
+            {
+                bail!("Nothing to change. Pass --type, --host, --dir or --protocol.");
+            }
+            if action == "add" && forge["host"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                forge["host"] = json!(match forge["type"].as_str() {
+                    Some("github") => "github.com",
+                    Some("gitlab") => "gitlab.com",
+                    Some("codeberg") => "codeberg.org",
+                    _ => bail!("Missing host. Pass --host."),
+                });
+            }
+            let f: Forge = serde_json::from_value(forge.clone())?;
+            ensure!(
+                !f.host.trim().is_empty() && !f.dir.trim().is_empty(),
+                "Host and directory must not be empty"
+            );
+            ensure!(
+                matches!(
+                    f.kind.as_str(),
+                    "github" | "gitlab" | "git" | "codeberg" | "gitea"
+                ),
+                "Unknown forge type"
+            );
+            ensure!(
+                f.protocol
+                    .as_deref()
+                    .is_none_or(|v| matches!(v, "ssh" | "https")),
+                "Unknown protocol"
+            );
+            if matches!(f.kind.as_str(), "codeberg" | "gitea") {
+                forge.as_object_mut().unwrap().remove("protocol");
+            }
+            if creating || flag(a, "default") {
+                after["defaultForge"] = json!(key);
+            }
+        }
+        _ => unreachable!(),
+    }
+    if tty
+        && !flag(a, "yes")
+        && !dialoguer::Confirm::new()
+            .with_prompt("Apply this change?")
+            .default(false)
+            .interact()?
+    {
+        return Ok(());
+    }
+    if creating {
+        let dir = p.parent().context("missing parent")?;
+        ensure!(
+            discover(dir)?.is_none(),
+            "A config already exists in {}",
+            dir.display()
+        );
+        return write_new(&serde_json::from_value(after)?, &p, false);
+    }
+    write_changes(&p, &text, &before, &after)
+}
+pub fn save_derived(cfg: &Config, dir: &Path, force: bool, augment: bool) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let target = dir.join("forgemap.config.yaml");
+    if let Some(p) = discover(dir)? {
+        if augment && !force {
+            let text = fs::read_to_string(&p)?;
+            let before = read(&p, &text)?;
+            let mut after = before.clone();
+            for (k, f) in &cfg.forges {
+                if after["forges"].get(k).is_none() {
+                    after["forges"][k] = json!(f);
+                }
+            }
+            return write_changes(&p, &text, &before, &after);
+        }
+        ensure!(
+            p == target && force,
+            "Config already exists at {}",
+            p.display()
+        );
+    }
+    write_new(cfg, &target, force)
+}
+fn write_new(cfg: &Config, target: &Path, force: bool) -> Result<()> {
+    let dir = target.parent().context("missing parent")?;
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    writeln!(
+        tmp,
+        "# yaml-language-server: $schema=https://github.com/kirchDev/forgemap/releases/latest/download/forgemap.schema.json"
+    )?;
+    write!(tmp, "{}", serde_saphyr::to_string(cfg)?)?;
+    if force {
+        tmp.persist(target)?
+    } else {
+        tmp.persist_noclobber(target)?
+    };
+    Ok(())
+}
+pub fn command(a: &ArgMatches) -> Result<()> {
+    let (sub, a) = a.subcommand().unwrap();
+    match sub {
+        "init" => save_derived(
+            &Config::default(),
+            a.get_one::<PathBuf>("out")
+                .map(PathBuf::as_path)
+                .unwrap_or(Path::new(".")),
+            flag(a, "force"),
+            false,
+        ),
+        "show" => {
+            let ctx = Loaded::load(a)?;
+            print_json(json!({"configFile":ctx.file,"cwd":ctx.dir,"config":ctx.cfg}))
+        }
+        "migrate" => {
+            let loaded = Loaded::load(a)?;
+            ensure!(loaded.file.is_some(), "No config file found to migrate");
+            bail!(
+                "Migration requires an existing TS or JS config. Use forgemap v0.14.0 config migrate before upgrading."
+            )
+        }
+        _ => unreachable!(),
+    }
+}

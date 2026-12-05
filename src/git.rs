@@ -1,0 +1,326 @@
+use crate::{
+    config::{Forge, Loaded, flag, print_json, strarg},
+    layout::{self, Repo},
+};
+use anyhow::{Context, Result, bail, ensure};
+use clap::ArgMatches;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
+
+/// Read independent repository state concurrently while retaining scan order in reports.
+pub fn parallel<T: Sync, U: Send>(
+    items: &[T],
+    workers: usize,
+    f: impl Fn(&T) -> U + Sync,
+) -> Vec<U> {
+    let size = items.len().div_ceil(workers.max(1)).max(1);
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = items
+            .chunks(size)
+            .map(|chunk| scope.spawn(|| chunk.iter().map(&f).collect::<Vec<_>>()))
+            .collect();
+        jobs.into_iter()
+            .flat_map(|job| job.join().expect("repository worker panicked"))
+            .collect()
+    })
+}
+
+pub fn git(p: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git")
+        .current_dir(p)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args)
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "git {} failed in {}",
+        args[0],
+        p.display()
+    );
+    Ok(String::from_utf8(out.stdout)?
+        .trim_end_matches(['\r', '\n'])
+        .to_string())
+}
+pub fn adapter(f: &Forge) -> Result<Command> {
+    let mut c = match f.kind.as_str() {
+        "github" => {
+            let mut cmd = Command::new("gh");
+            cmd.env("GH_HOST", &f.host);
+            cmd
+        }
+        "gitlab" => {
+            let mut cmd = Command::new("glab");
+            cmd.env("GITLAB_HOST", &f.host);
+            cmd
+        }
+        "git" => Command::new("git"),
+        _ => bail!("Forge type {} has no adapter. Use type: git.", f.kind),
+    };
+    c.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=5");
+    Ok(c)
+}
+/// Network commands must finish even when an SSH helper is hung. Temporary
+/// output files also avoid a full pipe blocking the child before it exits.
+fn network(command: &mut Command) -> std::io::Result<Output> {
+    use std::{
+        io::{Read, Seek},
+        os::unix::process::CommandExt,
+        time::{Duration, Instant},
+    };
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    let mut child = command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        if Instant::now() >= deadline {
+            // The unreaped child owns this group, including any ssh/credential helper.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            child.wait()?;
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    stdout.rewind()?;
+    stderr.rewind()?;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    stdout.read_to_end(&mut out)?;
+    stderr.read_to_end(&mut err)?;
+    Ok(Output {
+        status,
+        stdout: out,
+        stderr: err,
+    })
+}
+pub fn remote(f: &Forge, slug: &str, origin: &str) -> Result<Option<String>> {
+    let mut cmd = adapter(f)?;
+    match f.kind.as_str() {
+        "github" => cmd.args(["api", &format!("repos/{slug}"), "--jq", ".full_name"]),
+        "gitlab" => cmd.args([
+            "api",
+            &format!(
+                "projects/{}",
+                url::form_urlencoded::byte_serialize(slug.as_bytes()).collect::<String>()
+            ),
+        ]),
+        _ => cmd.args(["ls-remote", "--", origin]),
+    };
+    let out = network(&mut cmd)?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).to_lowercase();
+        if err.contains("404") || err.contains("not found") {
+            return Ok(None);
+        }
+        bail!("remote unreachable")
+    }
+    let canonical = match f.kind.as_str() {
+        "github" => String::from_utf8(out.stdout)?.trim().to_owned(),
+        "gitlab" => serde_json::from_slice::<Value>(&out.stdout)?["path_with_namespace"]
+            .as_str()
+            .context("missing GitLab project path")?
+            .to_owned(),
+        _ => slug.to_owned(),
+    };
+    layout::parse(&canonical)?;
+    Ok(Some(canonical))
+}
+pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
+    let mut failed = 0;
+    for s in a.get_many::<String>("slug").unwrap() {
+        let res = (|| -> Result<()> {
+            let r = layout::parse(s)?.resolve(ctx)?;
+            if r.path.exists() {
+                eprintln!("Already cloned at {}", r.path.display());
+                return Ok(());
+            }
+            let f = &ctx.cfg.forges[&r.forge];
+            let protocol = if flag(a, "https") {
+                Some("https")
+            } else if flag(a, "ssh") {
+                Some("ssh")
+            } else {
+                f.protocol.as_deref().or(ctx.cfg.protocol.as_deref())
+            };
+            let slug = r.slug();
+            let target = match protocol {
+                Some("https") => format!("https://{}/{slug}.git", f.host),
+                Some("ssh") => format!("git@{}:{slug}.git", f.host.split(':').next().unwrap()),
+                None if f.kind == "git" => {
+                    format!("git@{}:{slug}.git", f.host.split(':').next().unwrap())
+                }
+                None => slug,
+                _ => bail!("Invalid clone protocol"),
+            };
+            let mut c = adapter(f)?;
+            fs::create_dir_all(r.path.parent().unwrap())?;
+            if f.kind != "git" {
+                c.arg("repo");
+            }
+            ensure!(
+                c.arg("clone")
+                    .arg(&target)
+                    .arg(&r.path)
+                    .stdout(Stdio::from(std::io::stderr()))
+                    .status()?
+                    .success(),
+                "Clone failed"
+            );
+            layout::invalidate()?;
+            eprintln!("Cloned {}", r.qualified());
+            Ok(())
+        })();
+        if let Err(e) = res {
+            eprintln!("{e}");
+            failed += 1
+        }
+    }
+    ensure!(failed == 0, "{failed} clone(s) failed");
+    Ok(())
+}
+pub fn status(r: &Repo) -> Result<Value> {
+    let p = &r.path;
+    let branch = git(p, &["branch", "--show-current"]).unwrap_or_default();
+    let dirty = !git(p, &["status", "--porcelain"])
+        .unwrap_or_default()
+        .is_empty();
+    let stashes = git(p, &["stash", "list", "--format=%gd"])
+        .unwrap_or_default()
+        .lines()
+        .count();
+    let counts =
+        git(p, &["rev-list", "--left-right", "--count", "@{u}...HEAD"]).unwrap_or_default();
+    let nums: Vec<u64> = counts
+        .split_whitespace()
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let last = git(p, &["log", "-1", "--format=%h|%cr"])
+        .ok()
+        .and_then(|v| {
+            v.split_once('|')
+                .map(|(sha, date)| json!({"sha":sha,"relativeDate":date}))
+        });
+    Ok(
+        json!({"branch":if branch.is_empty(){"HEAD"}else{&branch},"detached":branch.is_empty()||branch=="HEAD","dirty":dirty,"ahead":nums.get(1).unwrap_or(&0),"behind":nums.first().unwrap_or(&0),"stashes":stashes,"lastCommit":last}),
+    )
+}
+pub fn rows(ctx: &Loaded, a: &ArgMatches) -> Result<Vec<Repo>> {
+    Ok(layout::matches(
+        layout::cached(ctx, !flag(a, "no-cache"))?,
+        a,
+        strarg(a, "query"),
+    ))
+}
+pub fn statuses(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
+    let mut results = vec![];
+    let mut pretty = vec![];
+    let repos = rows(ctx, a)?;
+    let states = parallel(&repos, 16, status);
+    for (r, s) in repos.into_iter().zip(states) {
+        let s = s?;
+        let mut line = vec![r.name.clone()];
+        let arrows = [("↑", "ahead"), ("↓", "behind")]
+            .into_iter()
+            .filter_map(|(arrow, k)| {
+                s[k].as_u64()
+                    .filter(|v| *v > 0)
+                    .map(|v| format!("{arrow}{v}"))
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !arrows.is_empty() {
+            line.push(arrows)
+        }
+        line.push(if s["dirty"] == true { "●" } else { "✓" }.into());
+        if s["stashes"] != 0 {
+            line.push(format!("⚑{}", s["stashes"]));
+        }
+        line.push(s["branch"].as_str().unwrap().into());
+        if let Some(sha) = s["lastCommit"]["sha"].as_str() {
+            line.push(format!(
+                "{sha} {}",
+                s["lastCommit"]["relativeDate"].as_str().unwrap()
+            ));
+        }
+        results.push(json!({"forge":r.forge,"owner":r.owner,"repo":r.name,"localPath":r.path,"status":s,"error":null}));
+        pretty.push((r, line.join("  ")));
+    }
+    match strarg(a, "format").unwrap_or("pretty") {
+        "json" => print_json(json!(results)),
+        "pretty" => {
+            if pretty.is_empty() {
+                eprintln!("No repos to report on.")
+            } else {
+                layout::tree(&pretty)
+            }
+            Ok(())
+        }
+        _ => bail!("Invalid status format"),
+    }
+}
+pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
+    let repos = rows(ctx, a)?;
+    let pull = flag(a, "pull");
+    let workers = if flag(a, "sequential") {
+        1
+    } else {
+        strarg(a, "concurrency")
+            .unwrap_or("4")
+            .parse::<usize>()?
+            .max(1)
+    };
+    let workers = workers.min(repos.len());
+    let queue = std::sync::Mutex::new(repos.into_iter());
+    let errors = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let Some(r) = queue.lock().unwrap().next() else {
+                        break;
+                    };
+                    if pull && !git(&r.path, &["status", "--porcelain"]).is_ok_and(|s| s.is_empty())
+                    {
+                        eprintln!("{} — skipped (dirty)", r.slug());
+                        continue;
+                    }
+                    let args = if pull {
+                        vec!["pull", "--ff-only"]
+                    } else {
+                        vec!["fetch", "--all", "--prune"]
+                    };
+                    let result = network(
+                        Command::new("git")
+                            .current_dir(&r.path)
+                            .env("GIT_TERMINAL_PROMPT", "0")
+                            .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=5")
+                            .args(args),
+                    );
+                    if !result.is_ok_and(|o| o.status.success()) {
+                        errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        eprintln!("Failed to sync {}", r.slug());
+                    }
+                }
+            });
+        }
+    });
+    ensure!(errors.into_inner() == 0, "Sync failed");
+    Ok(())
+}
+pub fn success(r: std::io::Result<Output>) -> bool {
+    r.is_ok_and(|o| o.status.success())
+}
