@@ -792,6 +792,7 @@ pwd
         for origin in (
             "https://github.com/wrong/present.git",
             "https://github.com/team/present/-/another/repo.git",
+            r"https://github.com/team/present\-\another/repo.git",
             "https://other.example/team/present.git",
             "team/present",
         ):

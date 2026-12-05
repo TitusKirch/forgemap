@@ -363,12 +363,23 @@ pub struct Slug {
     pub owner: String,
     pub name: String,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AddressKind {
+    UserInput,
+    GitRemote,
+}
+
 pub fn parse(input: &str) -> Result<Slug> {
+    parse_address(input, AddressKind::UserInput)
+}
+
+fn parse_address(input: &str, kind: AddressKind) -> Result<Slug> {
     let s = input.trim();
     let mut alias = None;
     let mut host = None;
     let mut scheme = None;
-    let path = if s.starts_with("https://") || s.starts_with("http://") || s.starts_with("ssh://") {
+    let is_url = s.starts_with("https://") || s.starts_with("http://") || s.starts_with("ssh://");
+    let path = if is_url {
         let url = url::Url::parse(s).context("Invalid URL")?;
         scheme = Some(url.scheme().into());
         let h = url.host_str().context("Missing hostname")?;
@@ -379,16 +390,15 @@ pub fn parse(input: &str) -> Result<Slug> {
                 h.into()
             },
         );
-        let p = url.path().trim_matches('/');
-        if url.scheme() == "ssh" {
-            p.into()
-        } else {
-            p.split("/-/").next().unwrap_or(p).to_owned()
-        }
+        url.path().to_owned()
     } else if let Some((key, p)) = s.split_once(':') {
         if let Some(h) = key.strip_prefix("git@") {
             host = Some(h.into());
             scheme = Some("ssh".into())
+        } else if kind == AddressKind::GitRemote {
+            // A bare SCP prefix is a hostname in an origin and may be a forge key in user input.
+            host = Some(key.into());
+            scheme = Some("ssh".into());
         } else {
             alias = Some(key.into())
         }
@@ -396,6 +406,18 @@ pub fn parse(input: &str) -> Result<Slug> {
     } else {
         s.to_owned()
     };
+    let path = match kind {
+        AddressKind::GitRemote => {
+            ensure!(host.is_some(), "Origin does not identify a forge host");
+            ensure!(!path.contains("/-/"), "Origin contains a web page route");
+            path.as_str()
+        }
+        AddressKind::UserInput if matches!(scheme.as_deref(), Some("http" | "https")) => path
+            .split_once("/-/")
+            .map_or(path.as_str(), |(repo, _)| repo),
+        AddressKind::UserInput => path.as_str(),
+    };
+    let path = if is_url { path.trim_matches('/') } else { path };
     let (owner, last) = path
         .rsplit_once('/')
         .context("Expected a namespace and repository")?;
@@ -503,15 +525,7 @@ impl Slug {
 }
 /// Resolve an actual Git remote, preferring the checkout's existing forge when eligible.
 pub fn resolve_remote(ctx: &Loaded, origin: &str, preferred_forge: Option<&str>) -> Result<Repo> {
-    ensure!(!origin.contains("/-/"), "Origin contains a web page route");
-    let mut slug = parse(origin)?;
-    // In a Git remote, a bare SCP prefix is a hostname, never a forgemap forge key.
-    if let Some(host) = slug.alias.take() {
-        slug.host = Some(host);
-        slug.scheme = Some("ssh".into());
-    }
-    ensure!(slug.host.is_some(), "Origin does not identify a forge host");
-    slug.resolve_host(ctx, preferred_forge)
+    parse_address(origin, AddressKind::GitRemote)?.resolve_host(ctx, preferred_forge)
 }
 
 pub fn locate(ctx: &Loaded, q: &str, cloned: bool) -> Result<Repo> {
