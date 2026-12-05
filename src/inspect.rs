@@ -161,6 +161,14 @@ pub fn validate(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     }
     let mut plans = vec![];
     for repo in &layout.repos {
+        if let Err(err) = moves::verify_checkout_root(&repo.path) {
+            push(
+                "origin layout",
+                "fail",
+                format!("Cannot inspect {}: {err:#}", repo.path.display()),
+            );
+            continue;
+        }
         if moves::linked(repo) {
             continue;
         }

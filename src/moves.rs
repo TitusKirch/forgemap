@@ -1,7 +1,7 @@
 use crate::{
     agents,
     config::{Loaded, flag, strarg},
-    git::{git, remote},
+    git::{checkout_git, remote},
     layout::{self, Repo},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -20,13 +20,11 @@ pub struct Plan {
     new_url: Option<String>,
 }
 pub fn plan(ctx: &Loaded, r: &Repo, check: bool) -> Result<Option<Plan>> {
-    let origin = git(&r.path, &["remote", "get-url", "origin"]).context("no origin remote")?;
-    let parsed = layout::parse(&origin)?;
-    ensure!(
-        parsed.host.is_some(),
-        "origin does not identify a configured forge host"
-    );
-    let mut to = parsed.resolve(ctx)?;
+    let origin =
+        checkout_git(&r.path, &["remote", "get-url", "origin"]).context("no origin remote")?;
+    let forge_dir = ctx.root()?.join(&ctx.cfg.forges[&r.forge].dir);
+    let preferred = r.path.starts_with(forge_dir).then_some(r.forge.as_str());
+    let mut to = layout::resolve_remote(ctx, &origin, preferred)?;
     let mut new_url = None;
     if check
         && let Ok(Some(slug)) = remote(&ctx.cfg.forges[&to.forge], &to.slug(), &origin)
@@ -51,6 +49,7 @@ pub fn plan(ctx: &Loaded, r: &Repo, check: bool) -> Result<Option<Plan>> {
     let base = ctx.root()?.join(&ctx.cfg.forges[&to.forge].dir);
     if r.path != to.path {
         check_destination(&base, &r.path, &to.path)?;
+        crate::worktrees::nested_to_repair(&r.path)?;
     }
     Ok(Some(Plan {
         from: r.clone(),
@@ -70,7 +69,22 @@ fn explicit_path(q: &str) -> bool {
     path.is_absolute() || path.starts_with(".") || path.starts_with("..")
 }
 
-fn checkout_at(ctx: &Loaded, path: &Path) -> Result<Repo> {
+pub fn verify_checkout_root(path: &Path) -> Result<()> {
+    ensure!(
+        path.symlink_metadata()?.is_dir(),
+        "Expected a checkout directory: {}",
+        path.display()
+    );
+    let top = checkout_git(path, &["rev-parse", "--show-toplevel"])?;
+    ensure!(
+        same_file::is_same_file(Path::new(&top), path)?,
+        "Expected the root of a checkout: {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn checkout_at(ctx: &Loaded, path: &Path, scanned: &[Repo]) -> Result<Repo> {
     ensure!(
         path.symlink_metadata()?.is_dir(),
         "Expected a checkout directory: {}",
@@ -82,21 +96,18 @@ fn checkout_at(ctx: &Loaded, path: &Path) -> Result<Repo> {
         "Missing .git marker in {}",
         path.display()
     );
-    let top = git(&path, &["rev-parse", "--show-toplevel"])?;
-    ensure!(
-        Path::new(&top).canonicalize()? == path,
-        "Expected the root of a checkout: {}",
-        path.display()
-    );
-    let origin = git(&path, &["remote", "get-url", "origin"]).context("no origin remote")?;
-    let slug = layout::parse(&origin)?;
-    ensure!(
-        slug.host.is_some(),
-        "Cannot adopt a checkout without a configured forge host in its origin"
-    );
+    if let Some(repo) = scanned
+        .iter()
+        .find(|r| same_file::is_same_file(&r.path, &path).unwrap_or(false))
+    {
+        return Ok(repo.clone());
+    }
+    verify_checkout_root(&path)?;
+    let origin =
+        checkout_git(&path, &["remote", "get-url", "origin"]).context("no origin remote")?;
     Ok(Repo {
         path,
-        ..slug.resolve(ctx)?
+        ..layout::resolve_remote(ctx, &origin, None)?
     })
 }
 
@@ -107,7 +118,7 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let selected = match (all, strarg(a, "repo")) {
         (true, Some(_)) => bail!("Pass either a repo or --all"),
         (true, None) => repos,
-        (false, Some(q)) if explicit_path(q) => vec![checkout_at(ctx, Path::new(q))?],
+        (false, Some(q)) if explicit_path(q) => vec![checkout_at(ctx, Path::new(q), &repos)?],
         (false, Some(q)) => {
             let path = layout::locate(ctx, q, true)?.path;
             vec![
@@ -129,13 +140,14 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     };
     let mut plans = vec![];
     for r in selected {
-        if linked(&r) {
+        let inspected = verify_checkout_root(&r.path);
+        if inspected.is_ok() && linked(&r) {
             if !all {
                 println!("– {}  linked worktree — not moved by origin", r.qualified());
             }
             continue;
         }
-        match plan(ctx, &r, !flag(a, "no-remote-check")) {
+        match inspected.and_then(|()| plan(ctx, &r, !flag(a, "no-remote-check"))) {
             Err(e) => {
                 println!("! {}  {e}", r.qualified());
                 if !all {
@@ -212,18 +224,20 @@ impl Plan {
         let from = &self.from.path;
         let to = &self.to.path;
         if !dry {
+            verify_checkout_root(from)?;
             ensure!(
-                git(from, &["remote", "get-url", "origin"])? == self.origin,
+                !linked(&self.from),
+                "Checkout became a linked worktree: {}",
+                from.display()
+            );
+            ensure!(
+                checkout_git(from, &["remote", "get-url", "origin"])? == self.origin,
                 "origin changed since planning: {}",
                 from.display()
             );
             if from != to {
                 check_destination(&self.base, from, to)?;
-                let nested = crate::worktrees::records(from)?
-                    .into_iter()
-                    .filter(|tree| tree.path != *from && tree.path.is_dir())
-                    .filter_map(|tree| tree.path.strip_prefix(from).ok().map(Path::to_owned))
-                    .collect::<Vec<_>>();
+                let nested = crate::worktrees::nested_to_repair(from)?;
                 relocate(from, to)?;
                 let finish = repair(to, &nested).and_then(|()| self.update_origin());
                 if let Err(failure) = finish {
@@ -257,7 +271,7 @@ impl Plan {
 
     fn update_origin(&self) -> Result<()> {
         if let Some(url) = &self.new_url {
-            git(&self.to.path, &["remote", "set-url", "origin", url])?;
+            checkout_git(&self.to.path, &["remote", "set-url", "origin", url])?;
         }
         Ok(())
     }
@@ -269,7 +283,7 @@ fn repair(root: &Path, nested: &[std::path::PathBuf]) -> Result<()> {
     for path in &paths {
         args.push(path.to_str().context("Unsupported worktree path")?);
     }
-    git(root, &args)?;
+    checkout_git(root, &args)?;
     Ok(())
 }
 

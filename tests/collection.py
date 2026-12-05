@@ -633,6 +633,41 @@ class Collection(unittest.TestCase):
                 db.execute("select cwd from threads").fetchall(), [(new_path + "/src",)]
             )
 
+    def test_validate_fix_preserves_a_broken_checkout_inside_an_enclosing_repository(self):
+        outer = self.repo("outer", "git@github.com:outer/project.git")
+        config = outer / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        broken = outer / "comGithub/team/broken"
+        (broken / ".git").mkdir(parents=True)
+        (broken / "notes").write_text("keep")
+        report = self.cli("validate", "--fix", "--yes", "--json", code=1)
+        self.assertIn(str(broken), report.stdout)
+        self.assertIn("inspect", report.stdout.lower())
+        self.assertEqual((broken / "notes").read_text(), "keep")
+        self.assertFalse((outer / "comGithub/outer/project").exists())
+
+    def test_validate_and_adopt_disambiguate_forges_using_the_existing_checkout(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "defaultForge": "personal",
+            "forges": {name: {"type": "git", "host": "git.example.org", "dir": name}
+                       for name in ("personal", "work")},
+        }))
+        origin = "https://git.example.org/team/project.git"
+        placed = self.repo("work/team/project", origin)
+        report = self.cli("validate", "--fix", "--yes", "--json")
+        self.assertNotIn("Multiple forges", report.stdout)
+        self.assertTrue(placed.is_dir())
+        self.assertFalse((self.root / "personal/team/project").exists())
+        self.assertIn("already where origin points",
+                      self.cli("move", str(placed), "--no-remote-check").stdout)
+        external = self.repo("outside", origin)
+        ambiguous = self.cli("move", str(external), "--no-remote-check", code=1)
+        self.assertIn("Multiple forges", ambiguous.stderr)
+        self.assertIn("personal", ambiguous.stderr)
+        self.assertIn("work", ambiguous.stderr)
+        self.assertTrue(external.is_dir())
+
     def test_validate_reports_origin_drift_and_case_without_changing_the_layout(self):
         self.tool("gh", "exit 0")
         old = self.repo("comGithub/team/OLD", "git@github.com:team/old.git")
@@ -714,6 +749,22 @@ class Collection(unittest.TestCase):
         self.assertIn(str(new), error)
         self.assertEqual(list(old.iterdir()), [])
         self.assertTrue(new.joinpath(".git").is_dir())
+
+    def test_move_preserves_nested_worktrees_owned_by_another_checkout(self):
+        old = self.repo("comGithub/team/old", "git@github.com:team/new.git")
+        other = self.repo("comGithub/team/other", "git@github.com:team/other.git")
+        child = old / "side"
+        self.git(other, "worktree", "add", "-qb", "side", str(child))
+        (child / "notes").write_text("only copy")
+        self.git(other, "worktree", "lock", str(child))
+        before = self.git(other, "worktree", "list", "--porcelain")
+        preview = self.cli("move", "team/old", "--dry-run", "--no-remote-check", code=1)
+        self.assertIn(str(child), preview.stderr)
+        report = self.cli("validate", "--fix", "--yes", "--json")
+        self.assertIn("nested checkout", report.stdout)
+        self.assertEqual(self.git(other, "worktree", "list", "--porcelain"), before)
+        self.assertEqual((child / "notes").read_text(), "only copy")
+        self.assertFalse(old.with_name("new").exists())
 
     def test_validate_relocates_agent_state_and_repairs_worktrees_inside_a_checkout(self):
         old = self.repo("comGithub/ORG/tool", "git@github.com:org/Tool.git")

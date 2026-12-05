@@ -69,6 +69,24 @@ pub fn ensure_no_nested_checkouts(root: &Path, allowed: &[PathBuf]) -> Result<()
     Ok(())
 }
 
+/// Return the relative paths of this repository's nested worktrees that can move with it.
+pub fn nested_to_repair(root: &Path) -> Result<Vec<PathBuf>> {
+    let root = root.canonicalize()?;
+    let common = git_common(&root)?;
+    let allowed = records(&root)?
+        .into_iter()
+        .filter(|tree| {
+            tree.path != root && tree.path.starts_with(&root) && tree.accessible(&common)
+        })
+        .map(|tree| tree.path)
+        .collect::<Vec<_>>();
+    ensure_no_nested_checkouts(&root, &allowed)?;
+    allowed
+        .into_iter()
+        .map(|path| Ok(path.strip_prefix(&root)?.to_owned()))
+        .collect()
+}
+
 pub fn records(repo: &Path) -> Result<Vec<Checkout>> {
     let list = checkout_git(repo, &["worktree", "list", "--porcelain", "-z"])?;
     ensure!(list.ends_with("\0\0"), "Cannot inspect worktrees");
