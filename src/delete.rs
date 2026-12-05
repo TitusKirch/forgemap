@@ -281,6 +281,16 @@ pub fn remove_checkout(
             "Refusing to remove prunable worktree {}",
             record.path.display()
         );
+        if let Some(nested) = records
+            .iter()
+            .find(|other| other.path != record.path && other.path.starts_with(&record.path))
+        {
+            bail!(
+                "Refusing to remove {}: it contains registered worktree {}",
+                record.path.display(),
+                nested.path.display()
+            );
+        }
         let common = git(
             &repo.path,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],

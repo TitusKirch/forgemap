@@ -121,6 +121,25 @@ class Collection(unittest.TestCase):
         )
         self.assertEqual(shell.stdout.splitlines(), [str(added), str(main)])
 
+    def test_worktree_remove_preserves_nested_registered_checkouts(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        main = self.repo("comGithub/team/project", "git@github.com:team/project.git")
+        self.tool("gh", "echo team/project")
+        outer = self.root / "outer"
+        nested = outer / "child"
+        self.git(main, "worktree", "add", "-qb", "outer", outer)
+        self.git(main, "worktree", "add", "-qb", "child", nested)
+        self.git(main, "worktree", "lock", nested)
+        note = nested / "note"
+        note.write_text("keep this")
+        for mode in ("--dry-run", "--yes"):
+            result = self.cli("wt", "remove", "outer", "--include-dirty", mode, cwd=main, code=1)
+            self.assertIn(str(nested), result.stderr)
+            self.assertEqual(note.read_text(), "keep this")
+            self.assertEqual(self.git(outer, "branch", "--show-current"), "outer")
+
     def test_worktree_config_tracking_and_stale_checkouts(self):
         main = self.repo("forge/group/sub/project", "ssh://example.invalid/group/sub/project")
         dest = self.root / "namespace checkouts"
