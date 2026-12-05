@@ -451,7 +451,7 @@ pub fn collection(ctx: &Loaded, a: &ArgMatches, command: &str) -> Result<()> {
     }
     if command == "list" {
         for (repo, tree, _) in rows {
-            match strarg(a, "format").unwrap_or("pretty") {
+            match strarg(a, "format").unwrap_or("auto") {
                 "slug" => println!("{}", tree.address(repo)),
                 "path" => layout::write_path(&tree.path)?,
                 "auto" if !std::io::stdout().is_terminal() => layout::write_path(&tree.path)?,

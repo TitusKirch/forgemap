@@ -93,7 +93,9 @@ class Collection(unittest.TestCase):
         linked = next(row for row in rows if row["localPath"] == str(external))
         self.assertEqual(linked["status"]["branch"], "agents/topic")
         self.assertTrue(linked["locked"])
-        listing = self.cli("list", "--worktrees").stdout
+        piped = self.cli("list", "--worktrees").stdout.splitlines()
+        self.assertCountEqual(piped, [str(main), str(external), str(added)])
+        listing = self.cli("list", "--worktrees", "--format", "pretty").stdout
         for expected in [str(external), "agents/topic", "locked", str(added)]:
             self.assertIn(expected, listing)
 
