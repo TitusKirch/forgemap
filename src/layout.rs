@@ -307,6 +307,10 @@ pub fn cached_in(ctx: &Loaded, base: &Path, ttl_ms: u64) -> Result<Vec<Repo>> {
         written: now,
         repos: scan(ctx)?.repos,
     };
+    // A JSON cache cannot round-trip native paths that are not UTF-8.
+    if c.root.to_str().is_none() || c.repos.iter().any(|repo| repo.path.to_str().is_none()) {
+        return Ok(c.repos);
+    }
     fs::create_dir_all(&dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
     serde_json::to_writer(&mut tmp, &c)?;

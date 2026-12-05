@@ -69,7 +69,7 @@ pub fn run(args: &ArgMatches) -> Result<i32> {
                 "outdated": outdated,
                 "install": {
                     "kind": install.kind,
-                    "packageRoot": install.wrapper,
+                    "packageRoot": install.wrapper.as_deref().and_then(Path::to_str),
                     "reason": install.reason(),
                     "writable": install.writable
                 },

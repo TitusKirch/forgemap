@@ -1,13 +1,16 @@
 use crate::{
     config::{Loaded, strarg},
-    git::{checkout_git, git},
+    git::{checkout_bytes, checkout_git, checkout_path, git},
     layout::{self, Repo},
 };
 use anyhow::{Context, Result, bail, ensure};
 use clap::ArgMatches;
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     io::IsTerminal,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -29,15 +32,15 @@ impl Checkout {
         }
     }
 
-    fn accessible(&self, common: &str) -> bool {
+    fn accessible(&self, common: &Path) -> bool {
         !self.prunable
             && self.path.is_dir()
             && git_common(&self.path).is_ok_and(|dir| dir == common)
     }
 }
 
-fn git_common(path: &Path) -> Result<String> {
-    checkout_git(
+pub fn git_common(path: &Path) -> Result<PathBuf> {
+    checkout_path(
         path,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
@@ -86,17 +89,17 @@ pub fn nested_to_repair(root: &Path) -> Result<Vec<PathBuf>> {
 }
 
 pub fn records(repo: &Path) -> Result<Vec<Checkout>> {
-    let list = checkout_git(repo, &["worktree", "list", "--porcelain", "-z"])?;
-    ensure!(list.ends_with("\0\0"), "Cannot inspect worktrees");
-    list.trim_end_matches('\0')
-        .split("\0\0")
+    let list = checkout_bytes(repo, &["worktree", "list", "--porcelain", "-z"])?;
+    ensure!(list.ends_with(b"\0\0"), "Cannot inspect worktrees");
+    let fields = list.split(|byte| *byte == 0).collect::<Vec<_>>();
+    fields
+        .split(|field| field.is_empty())
+        .filter(|record| !record.is_empty())
         .map(|record| {
-            let mut fields = record.split('\0');
-            let path = fields
-                .next()
-                .and_then(|s| s.strip_prefix("worktree "))
-                .context("Invalid worktree list")?
-                .into();
+            let path = record[0]
+                .strip_prefix(b"worktree ")
+                .context("Invalid worktree list")?;
+            let path = PathBuf::from(OsStr::from_bytes(path));
             let mut tree = Checkout {
                 path,
                 branch: None,
@@ -105,16 +108,16 @@ pub fn records(repo: &Path) -> Result<Vec<Checkout>> {
                 locked: false,
                 prunable: false,
             };
-            for s in fields {
-                if let Some(branch) = s.strip_prefix("branch refs/heads/") {
-                    tree.branch = Some(branch.into());
-                } else if let Some(head) = s.strip_prefix("HEAD ") {
-                    tree.head = Some(head.into());
-                } else if s == "detached" {
+            for &s in &record[1..] {
+                if let Some(branch) = s.strip_prefix(b"branch refs/heads/") {
+                    tree.branch = Some(std::str::from_utf8(branch)?.into());
+                } else if let Some(head) = s.strip_prefix(b"HEAD ") {
+                    tree.head = Some(std::str::from_utf8(head)?.into());
+                } else if s == b"detached" {
                     tree.detached = true;
-                } else if s == "locked" || s.starts_with("locked ") {
+                } else if s == b"locked" || s.starts_with(b"locked ") {
                     tree.locked = true;
-                } else if s == "prunable" || s.starts_with("prunable ") {
+                } else if s == b"prunable" || s.starts_with(b"prunable ") {
                     tree.prunable = true;
                 }
             }
@@ -234,13 +237,13 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let trees = records(&repo.path)?;
     if let Some(("remove", args)) = a.subcommand() {
         let linked = &trees[1..];
-        let cwd = git(&env::current_dir()?, &["rev-parse", "--show-toplevel"])?;
-        let filter = strarg(args, "target").or_else(|| {
-            linked
-                .iter()
-                .any(|t| t.path == Path::new(&cwd))
-                .then_some(cwd.as_str())
-        });
+        let cwd = crate::git::current_checkout()?;
+        if strarg(args, "target").is_none()
+            && let Some(tree) = linked.iter().find(|tree| tree.path == cwd)
+        {
+            return crate::delete::remove_checkout(ctx, &repo, tree, args);
+        }
+        let filter = strarg(args, "target");
         let filter = filter.map(|target| {
             target
                 .strip_prefix(&format!("{}@", repo.qualified()))
@@ -300,7 +303,7 @@ fn exclude_dir(repo: &Path, directory: &Path) -> Result<()> {
         pattern.push(c);
     }
     pattern.push('/');
-    let exclude = PathBuf::from(git(
+    let exclude = checkout_path(
         repo,
         &[
             "rev-parse",
@@ -308,7 +311,7 @@ fn exclude_dir(repo: &Path, directory: &Path) -> Result<()> {
             "--git-path",
             "info/exclude",
         ],
-    )?);
+    )?;
     let text = match fs::read_to_string(&exclude) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -369,7 +372,7 @@ fn add(ctx: &Loaded, repo: &Repo, branch: &str, base: Option<&str>) -> Result<Pa
         None
     };
     let directory = worktree_dir(ctx, repo)?;
-    let metadata = PathBuf::from(git_common(&repo.path)?);
+    let metadata = git_common(&repo.path)?;
     let ancestor = directory
         .ancestors()
         .find(|p| p.exists())
@@ -394,22 +397,19 @@ fn add(ctx: &Loaded, repo: &Repo, branch: &str, base: Option<&str>) -> Result<Pa
         "Branch path leaves the configured worktree directory"
     );
     exclude_dir(&repo.path.canonicalize()?, &directory)?;
-    let path = dest.to_str().context("Unsupported worktree path")?;
-    let mut args = vec!["worktree", "add"];
-    if existing {
-        args.extend(["--", path, branch]);
-    } else if let Some(remote) = remote_refs.first() {
-        args.extend(["--track", "-b", branch, "--", path, remote]);
-    } else {
-        args.extend([
-            "-b",
-            branch,
-            "--",
-            path,
-            start.as_deref().context("Missing base revision")?,
-        ]);
+    let mut args = vec![OsStr::new("worktree"), OsStr::new("add")];
+    if !existing {
+        if !remote_refs.is_empty() {
+            args.push(OsStr::new("--track"));
+        }
+        args.extend([OsStr::new("-b"), OsStr::new(branch)]);
     }
-    git(&cwd, &args)?;
+    let reference = remote_refs
+        .first()
+        .or(start.as_ref())
+        .map_or(branch, String::as_str);
+    args.extend([OsStr::new("--"), dest.as_os_str(), OsStr::new(reference)]);
+    checkout_git(&repo.path, &args)?;
     eprintln!("Created worktree at {}", dest.display());
     Ok(dest)
 }

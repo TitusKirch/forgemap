@@ -548,11 +548,7 @@ struct Description {
 }
 
 fn describe(ctx: &Loaded, repo: &Path) -> Result<Description> {
-    let common = PathBuf::from(git::checkout_git(
-        repo,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?);
-    let common = common.canonicalize()?;
+    let common = crate::worktrees::git_common(repo)?.canonicalize()?;
     let root = ctx.root()?;
     let root = root.canonicalize().unwrap_or(root);
     let mut warnings = Vec::new();

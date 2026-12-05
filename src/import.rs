@@ -48,7 +48,7 @@ fn discover(server: &Path, p: &Path, out: &mut Vec<Repo>) -> Result<()> {
 fn finding(kind: &str, message: impl ToString) -> Value {
     json!({"kind":kind,"severity":if kind=="remote-check-skipped"{"ok"}else{"warn"},"message":message.to_string()})
 }
-fn local(r: &Repo, root: &Path) -> (Value, Option<layout::Slug>) {
+fn local(r: &Repo) -> (Value, Option<layout::Slug>) {
     let mut findings = vec![];
     let mut remotes = vec![];
     let mut origin = None;
@@ -75,16 +75,7 @@ fn local(r: &Repo, root: &Path) -> (Value, Option<layout::Slug>) {
                 ));
             }
             parsed = layout::parse_remote(url).ok();
-            if let Some(s) = &parsed {
-                if s.owner != r.owner || s.name != r.name {
-                    let mut f = finding(
-                        "origin-mismatch",
-                        format!("folder {} != origin {}/{}", r.slug(), s.owner, s.name),
-                    );
-                    f["fix"] = json!({"action":"move-folder","from":r.path,"to":root.join(&r.forge).join(&s.owner).join(&s.name)});
-                    findings.push(f);
-                }
-            } else {
+            if parsed.is_none() {
                 findings.push(finding("origin-mismatch", "could not parse origin URL"));
             }
         } else {
@@ -106,10 +97,44 @@ fn local(r: &Repo, root: &Path) -> (Value, Option<layout::Slug>) {
         findings.push(finding("not-a-git-repo", "not a git repository"));
     }
     (
-        json!({"serverDir":r.forge,"owner":r.owner,"repo":r.name,"localPath":r.path,"originUrl":origin,"remotes":remotes,"findings":findings}),
+        json!({"serverDir":r.forge,"owner":r.owner,"repo":r.name,"localPath":r.path.to_str(),"originUrl":origin,"remotes":remotes,"findings":findings}),
         parsed,
     )
 }
+enum Fix<'a> {
+    Move(&'a Path, PathBuf),
+    SetOrigin(&'a Path, String),
+}
+
+impl Fix<'_> {
+    fn report(&self) -> Value {
+        match self {
+            Self::Move(from, to) => {
+                json!({"action":"move-folder","from":from.to_str(),"to":to.to_str()})
+            }
+            Self::SetOrigin(path, url) => {
+                json!({"action":"set-origin-url","localPath":path.to_str(),"url":url})
+            }
+        }
+    }
+
+    fn apply(&self) -> Result<bool> {
+        match self {
+            Self::Move(from, to) => {
+                if to.exists() {
+                    return Ok(false);
+                }
+                fs::create_dir_all(to.parent().context("missing parent")?)?;
+                fs::rename(from, to)?;
+            }
+            Self::SetOrigin(path, url) => {
+                checkout_git(path, &["remote", "set-url", "origin", url])?;
+            }
+        }
+        Ok(true)
+    }
+}
+
 pub fn run(a: &ArgMatches) -> Result<()> {
     ensure!(
         strarg(a, "type").is_none_or(|v| v == "forgemap"),
@@ -131,7 +156,7 @@ pub fn run(a: &ArgMatches) -> Result<()> {
         discover(&s, &s, &mut repos)?;
     }
     let mut tallies = IndexMap::<String, (usize, IndexMap<String, usize>)>::new();
-    let locals = crate::git::parallel(&repos, 16, |r| local(r, &root));
+    let locals = crate::git::parallel(&repos, 16, local);
     for (r, (_, parsed)) in repos.iter().zip(&locals) {
         let (count, hosts) = tallies.entry(r.forge.clone()).or_default();
         *count += 1;
@@ -140,7 +165,7 @@ pub fn run(a: &ArgMatches) -> Result<()> {
         }
     }
     let mut cfg = Config {
-        root: root.clone(),
+        root: ".".into(),
         default_forge: String::new(),
         forges: IndexMap::new(),
         ..Config::default()
@@ -208,6 +233,16 @@ pub fn run(a: &ArgMatches) -> Result<()> {
         let origin = report["originUrl"].as_str().unwrap_or("").to_string();
         let findings = report["findings"].as_array_mut().unwrap();
         if let Some(s) = parsed {
+            if s.owner != r.owner || s.name != r.name {
+                let fix = Fix::Move(&r.path, root.join(&r.forge).join(&s.owner).join(&s.name));
+                let mut msg = finding(
+                    "origin-mismatch",
+                    format!("folder {} != origin {}/{}", r.slug(), s.owner, s.name),
+                );
+                msg["fix"] = fix.report();
+                findings.push(msg);
+                fixes.push(fix);
+            }
             if let Some(h) = &s.host
                 && !s.matches_host(f)
             {
@@ -226,7 +261,10 @@ pub fn run(a: &ArgMatches) -> Result<()> {
                 match remote(f, &slug, &origin) {
                     Ok(Some(other)) if other != slug => {
                         let mut msg = finding("remote-moved", format!("remote moved to {other}"));
-                        msg["fix"] = json!({"action":"set-origin-url","localPath":r.path,"url":format!("https://{}/{other}.git",f.host)});
+                        let fix =
+                            Fix::SetOrigin(&r.path, format!("https://{}/{other}.git", f.host));
+                        msg["fix"] = fix.report();
+                        fixes.push(fix);
                         findings.push(msg)
                     }
                     Ok(None) => findings.push(finding(
@@ -258,28 +296,18 @@ pub fn run(a: &ArgMatches) -> Result<()> {
                 format!("! {}  {warnings}", r.name)
             },
         ));
-        fixes.extend(findings.iter().filter_map(|v| v.get("fix").cloned()));
         reports.push(report);
     }
-    let mut doc = json!({"path":root,"type":"forgemap","derived":cfg,"repos":reports});
+    let mut doc = json!({"path":root.to_str(),"type":"forgemap","derived":cfg,"repos":reports});
+    doc["derived"]["root"] = json!(root.to_str());
     if flag(a, "fix") {
         let mut applied = vec![];
-        for f in fixes.iter().filter(|f| f["action"] == "set-origin-url") {
-            checkout_git(
-                Path::new(f["localPath"].as_str().unwrap()),
-                &["remote", "set-url", "origin", f["url"].as_str().unwrap()],
-            )?;
-            applied.push(f);
-        }
-        for f in fixes.iter().filter(|f| f["action"] == "move-folder") {
-            let src = Path::new(f["from"].as_str().unwrap());
-            let dst = Path::new(f["to"].as_str().unwrap());
-            if dst.exists() {
-                continue;
+        // Update origins at their current location before moving any folders.
+        fixes.sort_by_key(|fix| matches!(fix, Fix::Move(..)));
+        for fix in &fixes {
+            if fix.apply()? {
+                applied.push(fix.report());
             }
-            fs::create_dir_all(dst.parent().context("missing parent")?)?;
-            fs::rename(src, dst)?;
-            applied.push(f);
         }
         doc["applied"] = json!(applied);
     }
@@ -325,8 +353,8 @@ pub fn run(a: &ArgMatches) -> Result<()> {
             .map(std::path::absolute)
             .transpose()?
             .unwrap_or(root.clone());
-        if out == root {
-            cfg.root = ".".into();
+        if out != root {
+            cfg.root = root;
         }
         config::save_derived(&cfg, &out, flag(a, "force"), true)?;
     }

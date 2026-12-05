@@ -7,6 +7,7 @@ use clap::ArgMatches;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -49,8 +50,6 @@ pub fn current_checkout() -> Result<PathBuf> {
 
 /// Let Git discover the checkout and enforce ownership, then verify the exact root.
 pub fn checkout_command(path: &Path) -> Result<Command> {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-
     let root = path
         .canonicalize()
         .with_context(|| format!("Cannot resolve checkout {}", path.display()))?;
@@ -64,8 +63,7 @@ pub fn checkout_command(path: &Path) -> Result<Command> {
         git
     };
     let top = git_stdout(&mut command(), path, &["rev-parse", "--show-toplevel"])?;
-    // Remove only Git's terminating LF. A Unix path can contain arbitrary other bytes.
-    let top = Path::new(OsStr::from_bytes(top.strip_suffix(b"\n").unwrap_or(&top)));
+    let top = path_line(&top);
     ensure!(
         top.is_absolute() && top.canonicalize()? == root,
         "Expected the root of a checkout: {}",
@@ -74,27 +72,47 @@ pub fn checkout_command(path: &Path) -> Result<Command> {
     Ok(command())
 }
 
-pub fn checkout_git(path: &Path, args: &[&str]) -> Result<String> {
+pub fn checkout_git(path: &Path, args: &[impl AsRef<OsStr>]) -> Result<String> {
     git_output(&mut checkout_command(path)?, path, args)
+}
+
+pub fn checkout_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    git_stdout(&mut checkout_command(path)?, path, args)
+}
+
+pub fn checkout_path(path: &Path, args: &[&str]) -> Result<PathBuf> {
+    Ok(path_line(&checkout_bytes(path, args)?).to_owned())
+}
+
+fn path_line(bytes: &[u8]) -> &Path {
+    use std::os::unix::ffi::OsStrExt;
+    // Remove only Git's terminating LF. A Unix path can contain arbitrary other bytes.
+    Path::new(OsStr::from_bytes(
+        bytes.strip_suffix(b"\n").unwrap_or(bytes),
+    ))
 }
 
 pub fn git(p: &Path, args: &[&str]) -> Result<String> {
     git_output(Command::new("git").current_dir(p), p, args)
 }
 
-fn git_output(command: &mut Command, p: &Path, args: &[&str]) -> Result<String> {
+fn git_output(command: &mut Command, p: &Path, args: &[impl AsRef<OsStr>]) -> Result<String> {
     Ok(String::from_utf8(git_stdout(command, p, args)?)?
         .trim_end_matches(['\r', '\n'])
         .to_string())
 }
 
-fn git_stdout(command: &mut Command, p: &Path, args: &[&str]) -> Result<Vec<u8>> {
+fn git_stdout(command: &mut Command, p: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>> {
     let out = command.env("GIT_OPTIONAL_LOCKS", "0").args(args).output()?;
     if !out.status.success() {
         if out.stderr.starts_with(b"fatal: detected dubious ownership") {
             bail!("Git refused {} because of dubious ownership", p.display());
         }
-        bail!("git {} failed in {}", args[0], p.display());
+        bail!(
+            "git {} failed in {}",
+            Path::new(args[0].as_ref()).display(),
+            p.display()
+        );
     }
     Ok(out.stdout)
 }
@@ -303,9 +321,7 @@ pub fn clone_one(ctx: &Loaded, s: &str, a: &ArgMatches, mode: CloneMode) -> Resu
         ssh_alias.is_none() || protocol != Some("https"),
         "--https cannot be used with an SSH alias"
     );
-    if mode == CloneMode::Discovery {
-        layout::check_clone_destination(ctx, &r)?;
-    }
+    layout::check_clone_destination(ctx, &r)?;
     if r.path.exists() {
         ensure!(
             mode != CloneMode::Discovery || r.path.join(".git").symlink_metadata().is_ok(),

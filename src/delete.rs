@@ -6,6 +6,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use clap::ArgMatches;
 use std::{
+    ffi::OsStr,
     fs,
     io::{IsTerminal, Write},
     path::{Path, PathBuf},
@@ -38,11 +39,7 @@ fn inspect(p: &Path) -> Result<Vec<Tree>> {
         // A linked checkout owns only its own working directory.
         records.retain(|t| t.path == root);
     }
-    let common = git(
-        p,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .ok();
+    let common = crate::worktrees::git_common(p).ok();
     let out: Vec<_> = records
         .iter()
         .map(|record| inspect_one(record, !record.path.starts_with(&root), common.as_deref()))
@@ -50,7 +47,7 @@ fn inspect(p: &Path) -> Result<Vec<Tree>> {
     ensure!(!out.is_empty(), "Cannot inspect worktrees");
     Ok(out)
 }
-fn inspect_one(record: &crate::worktrees::Checkout, external: bool, common: Option<&str>) -> Tree {
+fn inspect_one(record: &crate::worktrees::Checkout, external: bool, common: Option<&Path>) -> Tree {
     let mut tree = Tree {
         path: record.path.clone(),
         external,
@@ -68,16 +65,10 @@ impl Tree {
     fn inspect_checkout(
         &mut self,
         record: &crate::worktrees::Checkout,
-        common: Option<&str>,
+        common: Option<&Path>,
     ) -> Result<()> {
         let p = &self.path;
-        ensure!(Path::new(&git(p, &["rev-parse", "--show-toplevel"])?) == p);
-        ensure!(
-            git(
-                p,
-                &["rev-parse", "--path-format=absolute", "--git-common-dir"]
-            )? == common.context("Unknown owner")?
-        );
+        ensure!(crate::worktrees::git_common(p)? == common.context("Unknown owner")?);
         ensure!(record.detached || record.branch.is_some());
         self.dirty = !git(p, &["status", "--porcelain", "--untracked-files=all"])?.is_empty();
         self.detached = record.detached
@@ -242,17 +233,26 @@ impl Evaluation {
             bail!("Kept {}: {reason}", self.repo.path.display())
         }
         for t in now.trees.iter().filter(|t| t.external) {
-            let mut args = vec!["worktree", "remove"];
-            if t.dirty && flag(a, "include-dirty") {
-                args.push("--force");
-            }
-            args.extend(["--", t.path.to_str().context("Invalid worktree path")?]);
-            git(&self.repo.path, &args)?;
+            remove_worktree(
+                &self.repo.path,
+                &t.path,
+                t.dirty && flag(a, "include-dirty"),
+            )?;
         }
         fs::remove_dir_all(&self.repo.path)?;
         layout::invalidate()
     }
 }
+fn remove_worktree(repo: &Path, path: &Path, force: bool) -> Result<()> {
+    let mut args = vec![OsStr::new("worktree"), OsStr::new("remove")];
+    if force {
+        args.push(OsStr::new("--force"));
+    }
+    args.extend([OsStr::new("--"), path.as_os_str()]);
+    crate::git::checkout_git(repo, &args)?;
+    Ok(())
+}
+
 /// Remove just one linked checkout, after the same local and remote checks as delete.
 pub fn remove_checkout(
     ctx: &Loaded,
@@ -292,10 +292,7 @@ pub fn remove_checkout(
             );
         }
         crate::worktrees::ensure_no_nested_checkouts(&record.path, &[])?;
-        let common = git(
-            &repo.path,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?;
+        let common = crate::worktrees::git_common(&repo.path)?;
         let tree = inspect_one(record, false, Some(&common));
         ensure!(
             !tree.inspection_failed,
@@ -336,18 +333,7 @@ pub fn remove_checkout(
         &format!("Type \"yes\" to remove {}", selected.path.display()),
     )? {
         let dirty = evaluate_target()?;
-        let mut args = vec!["worktree", "remove"];
-        if dirty {
-            args.push("--force");
-        }
-        args.extend([
-            "--",
-            selected
-                .path
-                .to_str()
-                .context("Unsupported worktree path")?,
-        ]);
-        git(&repo.path, &args)?;
+        remove_worktree(&repo.path, &selected.path, dirty)?;
         layout::invalidate()?;
         removed = true;
     }

@@ -166,6 +166,17 @@ pub fn select(ctx: &Loaded, args: &ArgMatches) -> Result<(Vec<String>, bool)> {
         repos = layout::rank(repos, term);
     }
     if flag(args, "list") {
+        repos.retain(|repo| {
+            let check = layout::check_clone_destination(ctx, repo).and_then(|()| {
+                ensure!(!repo.path.try_exists()?, "Destination is occupied");
+                Ok(())
+            });
+            if let Err(error) = check {
+                eprintln!("Skipping {}: {error}", repo.qualified());
+                return false;
+            }
+            true
+        });
         return Ok((
             repos.iter().map(layout::Repo::qualified).collect(),
             incomplete,

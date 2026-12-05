@@ -564,7 +564,7 @@ pub fn command(a: &ArgMatches) -> Result<()> {
             let ctx = Loaded::load(a)?;
             crate::output::report(
                 a,
-                json!({"configFile":ctx.file,"cwd":ctx.dir,"config":ctx.cfg}),
+                json!({"configFile":ctx.file.as_deref().and_then(Path::to_str),"cwd":ctx.dir.to_str(),"config":ctx.cfg}),
             )
         }
         "migrate" => {

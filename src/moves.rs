@@ -292,10 +292,11 @@ impl Plan {
 
 fn repair(root: &Path, nested: &[std::path::PathBuf]) -> Result<()> {
     let paths = nested.iter().map(|rel| root.join(rel)).collect::<Vec<_>>();
-    let mut args = vec!["worktree", "repair"];
-    for path in &paths {
-        args.push(path.to_str().context("Unsupported worktree path")?);
-    }
+    let mut args = vec![
+        std::ffi::OsStr::new("worktree"),
+        std::ffi::OsStr::new("repair"),
+    ];
+    args.extend(paths.iter().map(|path| path.as_os_str()));
     checkout_git(root, &args)?;
     Ok(())
 }

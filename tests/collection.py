@@ -124,6 +124,85 @@ echo '[{"full_name":"team/project","archived":false}]'""")
         self.assertFalse((self.root / "comGithub").exists())
         self.cli("clone", "--list", "--all", "--yes", code=2)
 
+    def test_agent_selected_clone_checks_the_discovered_destination_again(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "defaultForge": "lab",
+            "forges": {"lab": {"type": "gitlab", "dir": "managed", "host": "lab.example"}},
+        }))
+        parent = self.repo("managed/group/old", "git@lab.example:group/old.git")
+        managed = self.root / "managed/group"
+        (managed / "link").symlink_to(parent, target_is_directory=True)
+        (managed / "occupied").mkdir()
+        blocked = ["group/old/service", "group/link/service", "group/occupied"]
+        offered = ["group/later/service", "group/safe"]
+        entries = [{"path_with_namespace": slug, "archived": False} for slug in blocked + offered]
+        self.tool("glab", f"""if [ "$1" = api ]; then
+  echo '{json.dumps(entries)}'
+else
+  echo "$3" >> cloned
+  git init -q "$4" && git -C "$4" remote add origin "git@lab.example:$3.git"
+fi""")
+        found = json.loads(self.cli("clone", "--list", "--format=json").stdout)
+        self.assertEqual(found, ["lab:" + slug for slug in offered])
+        self.assertFalse((self.root / "cloned").exists())
+        later = self.repo("managed/group/later")
+        selected = json.loads(self.cli("clone", found[0], "--format=json", code=1).stdout)
+        self.assertIn("error", selected[0])
+        batch = json.loads(self.cli("clone", *["lab:" + slug for slug in blocked],
+                                    found[1], "lab:group/old", "--format=json", code=1).stdout)
+        self.assertTrue(all("error" in row for row in batch[:3]))
+        self.assertEqual([row["path"] for row in batch[3:]], [str(managed / "safe"), str(parent)])
+        self.assertEqual((self.root / "cloned").read_text().splitlines(), ["group/safe"])
+        for checkout in [parent, later]:
+            self.assertFalse((checkout / "service").exists())
+            self.assertEqual(self.git(checkout, "status", "--porcelain"), "")
+
+    def test_agent_reports_preserve_non_utf8_paths(self):
+        root = self.root / os.fsdecode(b"layout-\xff")
+        repo = self.repo(root / "comGithub/team/project", "git@github.com:team/project.git")
+        (root / "forgemap.config.json").write_text("{}")
+        calls = [
+            (["path", "--cloned", "team/project"], ["path"]),
+            (["info"], ["config", "root"]),
+            (["config", "show"], ["cwd"]),
+            (["clone", "team/project"], [0, "path"]),
+            (["list", "--worktrees"], [0, "localPath"]),
+            (["profile", "show", "team/project"], ["path"]),
+            (["status"], [0, "localPath"]),
+            (["import", root, "--no-remote-check", "--no-write-config"], ["derived", "root"]),
+        ]
+        for args, keys in calls:
+            with self.subTest(args=args):
+                doc = json.loads(self.cli(*args, "--format=json", cwd=root).stdout)
+                for key in keys:
+                    doc = doc[key]
+                self.assertIsNone(doc)
+                yaml = self.cli(*args, "--format=yaml", cwd=root).stdout
+                self.assertRegex(yaml, rf"(?m)\b{keys[-1]}: null$")
+        raw = subprocess.check_output(
+            [os.environ["FORGEMAP_FIXTURE_BINARY"], "path", "--cloned", "team/project"],
+            cwd=root, env=self.env,
+        )
+        self.assertEqual(raw, os.fsencode(repo) + b"\n")
+
+        worktree = json.loads(self.cli("wt", "add", "topic", "--format=json", cwd=repo).stdout)
+        self.assertEqual(worktree, {"branch": "topic", "path": None})
+        self.assertEqual(
+            json.loads(self.cli("path", "--cloned", "team/project@topic", "--format=json", cwd=root).stdout),
+            {"path": None},
+        )
+        self.tool("xdg-open", 'printf %s "$1" > opened')
+        self.assertEqual(json.loads(self.cli("open", "team/project", "--format=json", cwd=root).stdout),
+                         {"opened": None})
+        self.assertEqual((root / "opened").read_bytes(), os.fsencode(repo))
+
+        misplaced = self.repo(root / "comGithub/old/misplaced", "git@github.com:team/correct.git")
+        report = json.loads(self.cli("import", root, "--fix", "--no-remote-check", "--no-write-config",
+                                     "--format=json", cwd=root).stdout)
+        self.assertIn({"action": "move-folder", "from": None, "to": None}, report["applied"])
+        self.assertFalse(misplaced.exists())
+        self.assertTrue((root / "comGithub/team/correct/.git").is_dir())
+
     def test_agent_format_bypasses_shell_navigation(self):
         (self.root / "forgemap.config.json").write_text("{}")
         repo = self.repo("comGithub/team/project")

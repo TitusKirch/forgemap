@@ -5,12 +5,12 @@ use crate::{
 use anyhow::{Result, bail};
 use clap::ArgMatches;
 use serde_json::{Value, json};
-use std::{env, path::PathBuf, process::Command};
+use std::{env, path::Path, process::Command};
 
 pub fn info(a: &ArgMatches) -> Result<()> {
     let config = match Loaded::load(a) {
         Ok(ctx) => {
-            json!({"source":ctx.source,"file":ctx.file,"root":ctx.root()?,"forges":ctx.cfg.forges.iter().map(|(k,f)|json!({"name":k,"type":f.kind,"dir":f.dir})).collect::<Vec<_>>(),"error":null})
+            json!({"source":ctx.source,"file":ctx.file.as_deref().and_then(Path::to_str),"root":ctx.root()?.to_str(),"forges":ctx.cfg.forges.iter().map(|(k,f)|json!({"name":k,"type":f.kind,"dir":f.dir})).collect::<Vec<_>>(),"error":null})
         }
         Err(e) => {
             json!({"source":"error","file":null,"root":null,"forges":[],"error":e.to_string()})
@@ -23,7 +23,7 @@ pub fn info(a: &ArgMatches) -> Result<()> {
     } else {
         "release"
     };
-    let data = json!({"version":version,"build":{"kind":build},"binary":{"invoked":env::args_os().next().map(PathBuf::from),"resolved":exe},"config":config});
+    let data = json!({"version":version,"build":{"kind":build},"binary":{"invoked":env::args_os().next().as_deref().and_then(|s| s.to_str()),"resolved":exe.to_str()},"config":config});
     if flag(a, "json") || crate::output::structured(a) {
         crate::output::report(a, data)
     } else {

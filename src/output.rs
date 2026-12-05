@@ -1,5 +1,5 @@
 //! Serialization shared by the public CLI reports.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::ArgMatches;
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -22,10 +22,7 @@ pub fn report(args: &ArgMatches, value: Value) -> Result<()> {
 
 pub fn path(args: &ArgMatches, path: &Path) -> Result<()> {
     if structured(args) {
-        report(
-            args,
-            json!({"path": path.to_str().context("Path is not UTF-8")?}),
-        )
+        report(args, json!({"path": path.to_str()}))
     } else {
         crate::layout::write_path(path)
     }

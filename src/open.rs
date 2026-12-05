@@ -6,7 +6,12 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::ArgMatches;
-use std::{env, process::Command};
+use std::{
+    env,
+    ffi::OsString,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    process::Command,
+};
 use url::Url;
 
 fn web_url(forge: &Forge, repo: &Repo) -> Result<Url> {
@@ -54,14 +59,19 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             println!("{url}");
             return Ok(());
         }
-        url.to_string()
+        OsString::from(url.as_str())
     } else if let Some(distro) = &wsl {
-        format!(
-            r"\\wsl$\{distro}{}",
-            repo.path.display().to_string().replace('/', r"\")
-        )
+        let mut bytes = format!(r"\\wsl$\{distro}").into_bytes();
+        bytes.extend(
+            repo.path
+                .as_os_str()
+                .as_bytes()
+                .iter()
+                .map(|&b| if b == b'/' { b'\\' } else { b }),
+        );
+        OsString::from_vec(bytes)
     } else {
-        repo.path.display().to_string()
+        repo.path.into_os_string()
     };
     let opener = if wsl.is_some() {
         "explorer.exe"
@@ -75,5 +85,5 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
         launch.stdout(std::process::Stdio::from(std::io::stderr()));
     }
     launch.arg(&target).spawn()?;
-    crate::output::result(a, serde_json::json!({"opened":target}))
+    crate::output::result(a, serde_json::json!({"opened":target.to_str()}))
 }
