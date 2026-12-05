@@ -474,6 +474,7 @@ pub fn save_derived(cfg: &Config, dir: &Path, force: bool, augment: bool) -> Res
                     }
                 }
             }
+            Config::deserialize(&after)?.check_ssh_aliases()?;
             return write_changes(&p, &text, &before, &after);
         }
         ensure!(
@@ -482,6 +483,7 @@ pub fn save_derived(cfg: &Config, dir: &Path, force: bool, augment: bool) -> Res
             p.display()
         );
     }
+    cfg.check_ssh_aliases()?;
     write_new(cfg, &target, force)
 }
 fn write_new(cfg: &Config, target: &Path, force: bool) -> Result<()> {

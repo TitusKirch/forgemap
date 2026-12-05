@@ -1193,6 +1193,44 @@ git init -q "$4" && git -C "$4" remote add origin "$3"
         self.assertIn("lab/group/three", drift[0])
 
 
+    def test_import_rejects_conflicting_destination_forges_before_writing(self):
+        tree = self.root / "collection"
+        self.repo("collection/lab/group/tool", "build-box:group/tool.git")
+        (tree / "forgemap.config.json").write_text(json.dumps({"forges": {
+            "lab": {"dir": "lab", "type": "git", "host": "lab.example", "aliases": ["build-box"]},
+        }}))
+        destinations = {
+            "json": b'{ "forges": {"other": {"dir":"own","type":"git","host":"other.example",'
+                    b'"aliases":["BUILD-box"]}} }\n',
+            "yaml": b"# keep this comment\nforges:\n  other:\n    dir: own\n"
+                    b"    type: git\n    host: BUILD-box:8443\n",
+        }
+        for ext, original in destinations.items():
+            with self.subTest(ext=ext):
+                out = self.root / ext
+                out.mkdir()
+                config = out / f"forgemap.config.{ext}"
+                config.write_bytes(original)
+                error = self.cli("import", tree, "--out", out, "--no-remote-check", code=1).stderr
+                self.assertIn("lab", error)
+                self.assertIn("other", error)
+                self.assertEqual(config.read_bytes(), original)
+
+        # An unconfigured source directory can infer a host that conflicts
+        # with a configured forge's alias even without merging destinations.
+        self.repo("collection/inferred/group/tool", "git@BUILD-box:group/tool.git")
+        out = self.root / "replacement"
+        out.mkdir()
+        config = out / "forgemap.config.yaml"
+        error = self.cli("import", tree, "--out", out, "--no-remote-check", code=1).stderr
+        self.assertIn("lab", error)
+        self.assertIn("inferred", error)
+        self.assertFalse(config.exists())
+        original = b"# existing destination\nforges: {}\n"
+        config.write_bytes(original)
+        self.cli("import", tree, "--out", out, "--no-remote-check", "--force", code=1)
+        self.assertEqual(config.read_bytes(), original)
+
     def test_import_keeps_profile_definitions_with_alias_forges(self):
         tree = self.root / "collection"
         self.repo("collection/lab/group/tool", "build-box:group/tool.git")
