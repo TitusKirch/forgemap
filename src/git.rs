@@ -92,7 +92,7 @@ pub fn adapter(f: &Forge) -> Result<Command> {
 }
 /// Network commands must finish even when an SSH helper is hung. Temporary
 /// output files also avoid a full pipe blocking the child before it exits.
-fn network(command: &mut Command) -> std::io::Result<Output> {
+pub(crate) fn network(command: &mut Command) -> std::io::Result<Output> {
     use std::{
         io::{Read, Seek},
         os::unix::process::CommandExt,
@@ -249,78 +249,77 @@ fn alias_prefix(input: &str) -> Result<String> {
         Ok(format!("{authority}:"))
     }
 }
+pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, single: bool) -> Result<()> {
+    let parsed = layout::parse(s)?;
+    let r = parsed.resolve(ctx)?;
+    let f = &ctx.cfg.forges[&r.forge];
+    let ssh_alias = parsed
+        .ssh_alias(f)
+        .filter(|_| parsed.alias.as_ref() != Some(&r.forge));
+    ensure!(
+        ssh_alias.is_none() || protocol != Some("https"),
+        "--https cannot be used with an SSH alias"
+    );
+    if r.path.exists() {
+        if single {
+            write_clone_path(ctx, &r)?;
+        }
+        eprintln!("Already cloned at {}", r.path.display());
+        return Ok(());
+    }
+    let protocol = protocol
+        .or(f.protocol.as_deref())
+        .or(ctx.cfg.protocol.as_deref());
+    let slug = r.slug();
+    let prefix = ssh_alias.map(|_| alias_prefix(s)).transpose()?;
+    let alias_url = prefix.as_ref().map(|p| format!("{p}{slug}.git"));
+    let mut c = adapter(f)?;
+    let target = if let Some(prefix) = &prefix {
+        alias_clone_target(&mut c, f, prefix, &slug)?
+    } else {
+        match protocol {
+            Some("https") => format!("https://{}/{slug}.git", f.host),
+            Some("ssh") => format!("git@{}:{slug}.git", f.host.split(':').next().unwrap()),
+            None if f.kind == "git" => {
+                format!("git@{}:{slug}.git", f.host.split(':').next().unwrap())
+            }
+            None => slug,
+            _ => bail!("Invalid clone protocol"),
+        }
+    };
+    fs::create_dir_all(r.path.parent().unwrap())?;
+    if f.kind != "git" {
+        c.arg("repo");
+    }
+    ensure!(
+        c.arg("clone")
+            .arg(&target)
+            .arg(&r.path)
+            .stdout(Stdio::from(std::io::stderr()))
+            .status()?
+            .success(),
+        "Clone failed"
+    );
+    if let Some(url) = alias_url
+        && url != target
+    {
+        checkout_git(&r.path, &["remote", "set-url", "origin", &url])?;
+    }
+    layout::invalidate()?;
+    eprintln!("Cloned {}", r.qualified());
+    if single {
+        write_clone_path(ctx, &r)?;
+    }
+    Ok(())
+}
+
 pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let mut failed = 0;
     let slugs = a.get_many::<String>("slug").unwrap();
     let single = slugs.len() == 1;
+    let protocol = ["https", "ssh"].into_iter().find(|p| flag(a, p));
     for s in slugs {
-        let res = (|| -> Result<()> {
-            let parsed = layout::parse(s)?;
-            let r = parsed.resolve(ctx)?;
-            let f = &ctx.cfg.forges[&r.forge];
-            let ssh_alias = parsed
-                .ssh_alias(f)
-                .filter(|_| parsed.alias.as_ref() != Some(&r.forge));
-            ensure!(
-                ssh_alias.is_none() || !flag(a, "https"),
-                "--https cannot be used with an SSH alias"
-            );
-            if r.path.exists() {
-                if single {
-                    write_clone_path(ctx, &r)?;
-                }
-                eprintln!("Already cloned at {}", r.path.display());
-                return Ok(());
-            }
-            let protocol = if flag(a, "https") {
-                Some("https")
-            } else if flag(a, "ssh") {
-                Some("ssh")
-            } else {
-                f.protocol.as_deref().or(ctx.cfg.protocol.as_deref())
-            };
-            let slug = r.slug();
-            let prefix = ssh_alias.map(|_| alias_prefix(s)).transpose()?;
-            let alias_url = prefix.as_ref().map(|p| format!("{p}{slug}.git"));
-            let mut c = adapter(f)?;
-            let target = if let Some(prefix) = &prefix {
-                alias_clone_target(&mut c, f, prefix, &slug)?
-            } else {
-                match protocol {
-                    Some("https") => format!("https://{}/{slug}.git", f.host),
-                    Some("ssh") => format!("git@{}:{slug}.git", f.host.split(':').next().unwrap()),
-                    None if f.kind == "git" => {
-                        format!("git@{}:{slug}.git", f.host.split(':').next().unwrap())
-                    }
-                    None => slug,
-                    _ => bail!("Invalid clone protocol"),
-                }
-            };
-            fs::create_dir_all(r.path.parent().unwrap())?;
-            if f.kind != "git" {
-                c.arg("repo");
-            }
-            ensure!(
-                c.arg("clone")
-                    .arg(&target)
-                    .arg(&r.path)
-                    .stdout(Stdio::from(std::io::stderr()))
-                    .status()?
-                    .success(),
-                "Clone failed"
-            );
-            if let Some(url) = alias_url
-                && url != target
-            {
-                checkout_git(&r.path, &["remote", "set-url", "origin", &url])?;
-            }
-            layout::invalidate()?;
-            eprintln!("Cloned {}", r.qualified());
-            if single {
-                write_clone_path(ctx, &r)?;
-            }
-            Ok(())
-        })();
+        let res = clone_one(ctx, s, protocol, single);
         if let Err(e) = res {
             eprintln!("{e}");
             failed += 1

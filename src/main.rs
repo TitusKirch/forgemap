@@ -1,5 +1,6 @@
 mod agents;
 mod cli;
+mod create;
 use forgemap::config;
 mod delete;
 mod git;
@@ -32,6 +33,7 @@ fn run() -> Result<()> {
         "cleanup" => delete::cleanup(&profile::load(a)?, a),
         "move" => moves::run(&profile::load(a)?, a),
         "import" => import::run(a),
+        "create" => create::run(&profile::load(a)?, a),
         "clone" => git::clone_repos(&profile::load(a)?, a),
         "status" if flag(a, "worktrees") => worktrees::collection(&profile::load(a)?, a, "status"),
         "status" => git::statuses(&profile::load(a)?, a),

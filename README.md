@@ -81,7 +81,16 @@ Already installed? `forgemap self-update` checks the registry, tells you which p
 With the shell wrapper, cloning one slug changes into its checkout, including an existing clone whose origin matches. The binary prints the checkout path on stdout. Batch clones leave the shell in its starting directory.
 
 <details>
-<summary><strong>All commands</strong> — clone, cd, path, list, pick, open, sync/status, import, cleanup, delete, move, validate, shell-init, config, forge, info, self-update</summary>
+<summary><strong>All commands</strong> — create, clone, cd, path, list, pick, open, sync/status, import, cleanup, delete, move, validate, shell-init, config, forge, info, self-update</summary>
+
+### Create a repository
+
+```sh
+forgemap create github:team/tool --readme
+forgemap create lab:team/sub/tool --template builtin:rails --internal
+```
+
+Create defaults to private and clones into the configured layout. See the [collection guide](docs/2.guides/2.manage-a-repository-collection.md#create-a-repository) for templates and remote-only creation.
 
 ### Clone & jump
 

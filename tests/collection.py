@@ -838,6 +838,119 @@ class Collection(unittest.TestCase):
             self.assertEqual(self.git(target, "remote", "get-url", "origin"), expected)
             self.assertIn("already where origin points", self.cli("move", cwd=target).stdout)
 
+    def test_create_github_defaults_to_private_and_clones_into_the_layout(self):
+        (self.root / "forgemap.config.json").write_text("{}")
+        self.tool("gh", """
+echo "$GH_HOST|$*" >> "$HOME/calls"
+case "$1 $2" in
+    "repo create") echo "https://github.com/$3";;
+    "repo clone") git init -q "$4" && git -C "$4" remote add origin "https://github.com/$3.git";;
+    *) exit 99;;
+esac
+""")
+        out = self.cli("create", "team/demo")
+        target = self.root / "comGithub/team/demo"
+        self.assertEqual(out.stdout, f"{target}\n")
+        self.assertTrue((target / ".git").is_dir())
+        calls = (self.home / "calls").read_text().splitlines()
+        self.assertEqual(calls, [
+            "github.com|repo create team/demo --private",
+            f"github.com|repo clone team/demo {target}",
+        ])
+
+    def test_create_checks_target_and_reports_recovery_after_clone_failure(self):
+        (self.root / "forgemap.config.json").write_text("{}")
+        self.tool("gh", """
+echo "$*" >> "$HOME/calls"
+[ "$1 $2" = "repo create" ] && [ "$3" != team/missing ]
+""")
+        calls = self.home / "calls"
+        dest = self.root / "comGithub/team/occupied"
+        dest.parent.mkdir(parents=True)
+        dest.symlink_to(self.root / "absent")
+        self.assertIn("already exists", self.cli("create", "team/occupied", code=1).stderr)
+        self.assertFalse(calls.exists())
+        self.cli("create", "team/new", "--public", "--description", "A team tool",
+                 "--template", "examples/starter", "--no-clone")
+        self.assertEqual(calls.read_text().splitlines(),
+                         ["repo create team/new --public --description A team tool --template examples/starter"])
+        self.assertFalse((dest.parent / "new").exists())
+        self.assertIn("forgemap clone github:team/demo", self.cli("create", "team/demo", code=1).stderr)
+        self.assertEqual(calls.read_text().splitlines()[-1], f"repo clone team/demo {dest.parent / 'demo'}")
+        self.cli("create", "team/missing", "--readme", code=1)
+        self.assertEqual(calls.read_text().splitlines()[-1], "repo create team/missing --private --add-readme")
+        previous = calls.read_bytes()
+        for args in [("--internal",), ("--template", "builtin:go"), ("--template", "a/b/c")]:
+            self.cli("create", "team/new", *args, code=1)
+        self.assertEqual(calls.read_bytes(), previous)
+        self.cli("create", "team/new", "--template", "examples/starter", "--readme", code=2)
+
+    def test_create_gitlab_targets_existing_namespace_and_requested_template(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "forges": {"lab": {"type": "gitlab", "dir": "lab", "host": "git.example:8443"}},
+            "defaultForge": "lab",
+        }))
+        self.tool("glab", """
+test "$GITLAB_HOST" = git.example:8443 || exit 98
+echo "$*" >> "$HOME/calls"
+case "$*" in
+    *"namespaces/team%2Fsub"*) echo '{"id":7,"full_path":"team/sub"}';;
+    *"projects/team%2Ftemplates%2Fbase"*) echo '{"id":8,"namespace":{"id":9,"full_path":"team/templates"}}';;
+    *"projects/42/import"*) echo '{"import_status":"finished"}';;
+    *"--method POST"*) echo '{"id":42}';;
+    *) exit 44;;
+esac
+""")
+        calls = self.home / "calls"
+        for args, required in [
+            (["--readme", "--description", "A team tool"], ["initialize_with_readme=true", "description=A team tool", "visibility=private"]),
+            (["--internal", "--template", "team/templates/base"], ["template_project_id=8", "group_with_project_templates_id=9", "use_custom_template=true", "visibility=internal"]),
+            (["--template", "builtin:rails"], ["template_name=rails"]),
+            (["--public", "--template", "import:team/seed"], ["import_url=https://git.example:8443/team/seed.git", "visibility=public"]),
+        ]:
+            self.cli("create", "lab:team/sub/new", "--no-clone", *args)
+            lines = calls.read_text().splitlines()
+            post, = [line for line in lines if "--method POST" in line]
+            for field in [*required, "namespace_id=7", "name=new", "path=new"]:
+                self.assertIn(field, post)
+            if "--template" in args:
+                self.assertIn("projects/42/import", lines[-1])
+            calls.unlink()
+        self.cli("create", "lab:missing/new", code=1)
+        self.assertNotIn("POST", calls.read_text())
+
+    def test_create_refuses_unsupported_forges_and_failed_imports(self):
+        for kind in ["git", "gitea", "codeberg"]:
+            (self.root / "forgemap.config.json").write_text(json.dumps({
+                "forges": {"other": {"type": kind, "dir": "repos", "host": "git.example"}},
+            }))
+            self.assertIn(kind, self.cli("create", "other:org/demo", code=1).stderr)
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "forges": {"lab": {"type": "gitlab", "dir": "lab", "host": "git.example"}},
+        }))
+        self.tool("glab", """
+echo "$*" >> "$HOME/calls"
+case "$*" in
+    *"namespaces/team"*) echo '{"id":7,"full_path":"team"}';;
+    *"projects/templates%2Fbase"*) echo '{"id":8}';;
+    *"--method POST"*) echo '{"id":42}';;
+    *"projects/42/import"*) cat "$HOME/status"; echo '{"import_status":"finished"}' > "$HOME/status";;
+    *) exit 44;;
+esac
+""")
+        status = self.home / "status"
+        for state in ["none", "failed"]:
+            status.write_text(json.dumps({"import_status": state}))
+            out = self.cli("create", "lab:team/demo", "--template", "templates/base", code=1)
+            self.assertIn("forgemap clone lab:team/demo", out.stderr)
+        status.write_text(json.dumps({"import_status": "started"}))
+        self.cli("create", "lab:team/demo", "--template", "templates/base", "--no-clone")
+        calls = (self.home / "calls").read_text()
+        self.assertNotIn("group_with_project_templates_id", calls)
+        self.assertNotIn("repo clone", calls)
+        self.assertNotIn("DELETE", calls)
+        self.assertFalse((self.root / "lab/team/demo").exists())
+
     def test_single_clone_prints_the_checkout_path(self):
         self.cli("config", "init")
         repo = self.repo("comGithub/team/present", "git@github.com:team/present.git")

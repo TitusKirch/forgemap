@@ -16,6 +16,7 @@ pub fn command() -> Command {
         .subcommand(cd())
         .subcommand(cleanup())
         .subcommand(clone())
+        .subcommand(create())
         .subcommand(completion())
         .subcommand(delete())
         .subcommand(import())
@@ -383,6 +384,29 @@ fn completion() -> Command {
         .about("Print a shell completion script. Source via `eval \"$(forgemap completion)\"`.")
         .arg(Arg::new("shell").help("shell"))
         .arg(flag("install", "install"))
+}
+
+fn create() -> Command {
+    Command::new("create")
+        .about("Create a forge repository and clone it into the configured layout")
+        .arg(
+            Arg::new("slug")
+                .help("Repository to create (same forms as clone)")
+                .required(true),
+        )
+        .arg(
+            flag("public", "Create a public repository (default private)")
+                .conflicts_with("internal"),
+        )
+        .arg(flag("internal", "Create an internal GitLab project"))
+        .arg(option("description", "Set the repository description"))
+        .arg(option(
+            "template",
+            "Template repository, GitLab builtin:<name> or import:<group/project>",
+        ))
+        .arg(flag("readme", "Initialize with a README").conflicts_with("template"))
+        .arg(flag("no-clone", "Create only the remote repository"))
+        .arg(option("config", "Path to the forgemap config").value_parser(value_parser!(PathBuf)))
 }
 
 fn clone() -> Command {
