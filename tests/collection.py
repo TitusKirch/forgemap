@@ -312,6 +312,36 @@ class Collection(unittest.TestCase):
         self.assertNotIn("profiles/p.inc", local.read_text())
         self.assertNotIn("Override", self.cli("profile", "show", cwd=nested).stdout)
 
+    @unittest.skipUnless(os.name == "posix", "Unix path-list separator in a filename")
+    def test_profile_operations_in_colon_collection(self):
+        parent = self.repo("work:repos")
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({
+            "root": "work:repos", "profiles": {"p": {"user.name": "Override"}},
+        }))
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        project = self.repo("work:repos/comGithub/acme/tool")
+        slug = "acme/tool"
+        self.cli("profile", "apply", "--yes")
+        self.cli("profile", "set", "p", slug)
+        self.assertIn("Override", self.cli("profile", "show", slug).stdout)
+        scratch = parent / "tmp"
+        scratch.mkdir()
+        self.env["TMPDIR"] = str(scratch)
+        self.assertIn("Override", self.cli("profile", "show", cwd=project).stdout)
+        self.cli("profile", "unset", slug)
+        self.assertNotIn("Override", self.cli("profile", "show", slug).stdout)
+
+        original = (parent / ".git/config").read_bytes()
+        (project.parent / "broken/.git").mkdir(parents=True)
+        self.cli("profile", "set", "p", "acme/broken", code=1)
+        self.assertEqual((parent / ".git/config").read_bytes(), original)
+        self.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "true"
+        self.cli("profile", "set", "p", slug, code=1)
+        self.git(self.home, "config", "--global", "--add", "safe.directory", str(project))
+        self.cli("profile", "set", "p", slug)
+        self.assertEqual(self.git(project, "config", "user.name"), "Override")
+
     def test_profile_respects_checkout_ownership(self):
         config = self.root / "forgemap.config.json"
         config.write_text(json.dumps({"profiles": {"p": {"user.name": "Override"}}}))

@@ -466,9 +466,11 @@ fn local_exception(repo: &Path, name: Option<&str>) -> Result<()> {
             ],
         )?;
     } else {
-        let status = git::checkout_command(repo)?
-            .args(["config", "--local", "--unset-all", "include.path", &pattern])
-            .status()?;
+        let status = git::in_checkout(repo, |command| {
+            Ok(command
+                .args(["config", "--local", "--unset-all", "include.path", &pattern])
+                .status()?)
+        })?;
         ensure!(
             status.success() || status.code() == Some(5),
             "Could not remove local profile"
@@ -478,10 +480,9 @@ fn local_exception(repo: &Path, name: Option<&str>) -> Result<()> {
 }
 
 fn query(repo: &Path, args: &[&str]) -> Result<Vec<String>> {
-    let out = git::checkout_command(repo)?
-        .args(["config", "-z"])
-        .args(args)
-        .output()?;
+    let out = git::in_checkout(repo, |command| {
+        Ok(command.args(["config", "-z"]).args(args).output()?)
+    })?;
     if out.status.code() == Some(1) {
         return Ok(Vec::new());
     }

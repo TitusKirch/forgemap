@@ -31,35 +31,51 @@ pub fn parallel<T: Sync, U: Send>(
 }
 
 /// Limit repository discovery to the selected checkout while retaining Git's ownership checks.
-pub fn checkout_command(path: &Path) -> Result<Command> {
+pub fn in_checkout<T>(path: &Path, run: impl FnOnce(&mut Command) -> Result<T>) -> Result<T> {
     let root = path
         .canonicalize()
         .with_context(|| format!("Cannot resolve checkout {}", path.display()))?;
-    let ceiling = root.parent().unwrap_or(&root);
-    let ceiling = std::env::join_paths([ceiling])
-        .with_context(|| format!("Cannot set Git discovery ceiling for {}", root.display()))?;
-    let mut command = Command::new("git");
-    command
+    let parent = root.parent().unwrap_or(&root);
+    let alias_dir;
+    let ceiling = match std::env::join_paths([parent]) {
+        Ok(value) => value,
+        Err(_) => {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            // Git splits the list before resolving symlinks. Give this parent
+            // a separator-free name and retain it until Git exits.
+            let tmp = std::env::temp_dir();
+            let base = if tmp.is_absolute() && std::env::join_paths([&tmp]).is_ok() {
+                &tmp
+            } else {
+                Path::new("/tmp")
+            };
+            alias_dir = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir_in(base)
+                .context("Cannot create a private directory for Git discovery")?;
+            let alias = alias_dir.path().join("parent");
+            symlink(parent, &alias).context("Cannot link the Git discovery ceiling")?;
+            alias.into_os_string()
+        }
+    };
+    run(Command::new("git")
         .current_dir(root)
         .env_remove("GIT_DIR")
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_DISCOVERY_ACROSS_FILESYSTEM")
-        .env("GIT_CEILING_DIRECTORIES", ceiling);
-    Ok(command)
+        .env("GIT_CEILING_DIRECTORIES", ceiling))
 }
 
 pub fn checkout_git(path: &Path, args: &[&str]) -> Result<String> {
-    git_output(checkout_command(path)?, path, args)
+    in_checkout(path, |command| git_output(command, path, args))
 }
 
 pub fn git(p: &Path, args: &[&str]) -> Result<String> {
-    let mut command = Command::new("git");
-    command.current_dir(p);
-    git_output(command, p, args)
+    git_output(Command::new("git").current_dir(p), p, args)
 }
 
-fn git_output(mut command: Command, p: &Path, args: &[&str]) -> Result<String> {
+fn git_output(command: &mut Command, p: &Path, args: &[&str]) -> Result<String> {
     let out = command.env("GIT_OPTIONAL_LOCKS", "0").args(args).output()?;
     if !out.status.success() {
         if out.stderr.starts_with(b"fatal: detected dubious ownership") {
@@ -451,17 +467,19 @@ fn sync_repo(repo: &Repo, slug: &str, pull: bool, dry_run: bool) -> Result<()> {
         return Ok(());
     }
 
-    let result = network(
-        checkout_command(&repo.path)?
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=5")
-            .args(args),
-    );
-    ensure!(
-        result.is_ok_and(|o| o.status.success()),
-        "Failed to sync {slug}"
-    );
-    Ok(())
+    in_checkout(&repo.path, |command| {
+        let result = network(
+            command
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=5")
+                .args(args),
+        );
+        ensure!(
+            result.is_ok_and(|o| o.status.success()),
+            "Failed to sync {slug}"
+        );
+        Ok(())
+    })
 }
 
 pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
