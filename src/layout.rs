@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     env, fs,
-    io::{IsTerminal, Write},
+    io::{ErrorKind, IsTerminal, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -156,6 +156,30 @@ fn walk(out: &mut Layout, alias: &str, base: &Path) {
             parent = branch.parent;
         }
     }
+}
+
+/// A checkout beneath another marker is invisible to the layout scanner.
+pub fn check_clone_ancestors(ctx: &Loaded, repo: &Repo) -> Result<()> {
+    let base = ctx.root()?.join(&ctx.cfg.forges[&repo.forge].dir);
+    for parent in repo
+        .path
+        .ancestors()
+        .skip(1)
+        .take_while(|p| p.starts_with(&base))
+    {
+        match parent.join(".git").symlink_metadata() {
+            Ok(_) => bail!(
+                "Cannot clone {} inside existing checkout {}",
+                repo.path.display(),
+                parent.display()
+            ),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("Cannot inspect {}", parent.display()));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn scan(ctx: &Loaded) -> Result<Layout> {

@@ -1432,6 +1432,28 @@ fi""",
         self.cli("clone", "--namespace", "team", "--no-forks", "--all", "--yes")
         self.assertFalse((self.root / "cloned").exists())
 
+    def test_discovery_refuses_nested_destinations_and_continues(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "defaultForge": "lab",
+            "forges": {"lab": {"type": "gitlab", "host": "lab.example", "dir": "managed"}},
+        }))
+        parent = self.repo("managed/group/moved", "https://lab.example/group/moved.git")
+        slugs = ["group/moved/service", "group/new", "group/new/service", "group/safe"]
+        entries = [{"path_with_namespace": slug, "archived": False} for slug in slugs]
+        self.tool("glab", f"""if [ "$1" = api ]; then
+  echo '{json.dumps(entries)}'
+else
+  echo "$3" >> cloned
+  git init -q "$4"
+fi""")
+        out = self.cli("clone", "--all", "--yes", code=1)
+        self.assertEqual((self.root / "cloned").read_text().splitlines(), ["group/new", "group/safe"])
+        for ancestor in [parent, self.root / "managed/group/new"]:
+            self.assertIn(str(ancestor / "service"), out.stderr)
+            self.assertIn(str(ancestor), out.stderr)
+            self.assertFalse((ancestor / "service").exists())
+            self.assertEqual(self.git(ancestor, "status", "--porcelain"), "")
+
     def test_clone_discovery_continues_after_listing_and_clone_failures(self):
         (self.root / "forgemap.config.json").write_text(
             json.dumps(

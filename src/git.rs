@@ -283,6 +283,9 @@ pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, mode: CloneMode)
         ssh_alias.is_none() || protocol != Some("https"),
         "--https cannot be used with an SSH alias"
     );
+    if mode == CloneMode::Discovery {
+        layout::check_clone_ancestors(ctx, &r)?;
+    }
     if r.path.exists() {
         ensure!(
             mode != CloneMode::Discovery || r.path.join(".git").symlink_metadata().is_ok(),
