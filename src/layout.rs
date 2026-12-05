@@ -448,24 +448,45 @@ impl Slug {
         host.filter(|h| forge.aliases.iter().any(|a| a.eq_ignore_ascii_case(h)))
     }
     pub fn resolve(&self, ctx: &Loaded) -> Result<Repo> {
-        let alias = if let Some(a) = &self.alias
-            && ctx.cfg.forges.contains_key(a)
+        if let Some(alias) = &self.alias
+            && ctx.cfg.forges.contains_key(alias)
         {
-            a
-        } else if self.host.is_some() || self.alias.is_some() {
-            ctx.cfg
-                .forges
-                .iter()
-                .find(|(_, f)| self.matches_host(f))
-                .map(|(k, _)| k)
-                .context(if self.alias.is_some() {
-                    "Forge is not configured"
-                } else {
-                    "No forge configured for this host"
-                })?
+            return self.in_forge(ctx, alias);
+        }
+        if self.host.is_some() || self.alias.is_some() {
+            return self.resolve_host(ctx, None);
+        }
+        self.in_forge(ctx, &ctx.cfg.default_forge)
+    }
+
+    fn resolve_host(&self, ctx: &Loaded, preferred: Option<&str>) -> Result<Repo> {
+        let mut matches = ctx.cfg.forges.iter().filter(|(_, f)| self.matches_host(f));
+        let first = matches.next().context(if self.alias.is_some() {
+            "Forge is not configured"
         } else {
-            &ctx.cfg.default_forge
-        };
+            "No forge configured for this host"
+        })?;
+        let mut eligible = Vec::new();
+        for (alias, forge) in std::iter::once(first).chain(matches) {
+            if check_depth(forge, &self.owner).is_ok() {
+                if Some(alias.as_str()) == preferred {
+                    return self.in_forge(ctx, alias);
+                }
+                eligible.push(alias.as_str());
+            }
+        }
+        match eligible.as_slice() {
+            // Let the forge report its namespace limit when every match rejected the depth.
+            [] => self.in_forge(ctx, first.0),
+            [only] => self.in_forge(ctx, only),
+            _ => bail!(
+                "Multiple forges match this remote: {}. Choose a qualified slug or configure a distinct SSH host alias.",
+                eligible.join(", ")
+            ),
+        }
+    }
+
+    fn in_forge(&self, ctx: &Loaded, alias: &str) -> Result<Repo> {
         let f = ctx
             .cfg
             .forges
@@ -473,13 +494,26 @@ impl Slug {
             .context("Forge is not configured")?;
         check_depth(f, &self.owner)?;
         Ok(Repo {
-            forge: alias.clone(),
+            forge: alias.to_owned(),
             owner: self.owner.clone(),
             name: self.name.clone(),
             path: ctx.root()?.join(&f.dir).join(&self.owner).join(&self.name),
         })
     }
 }
+/// Resolve an actual Git remote, preferring the checkout's existing forge when eligible.
+pub fn resolve_remote(ctx: &Loaded, origin: &str, preferred_forge: Option<&str>) -> Result<Repo> {
+    ensure!(!origin.contains("/-/"), "Origin contains a web page route");
+    let mut slug = parse(origin)?;
+    // In a Git remote, a bare SCP prefix is a hostname, never a forgemap forge key.
+    if let Some(host) = slug.alias.take() {
+        slug.host = Some(host);
+        slug.scheme = Some("ssh".into());
+    }
+    ensure!(slug.host.is_some(), "Origin does not identify a forge host");
+    slug.resolve_host(ctx, preferred_forge)
+}
+
 pub fn locate(ctx: &Loaded, q: &str, cloned: bool) -> Result<Repo> {
     if q.contains('/') || q.trim().is_empty() {
         let slug = parse(q)?;

@@ -712,6 +712,30 @@ class Collection(unittest.TestCase):
         self.assertEqual(result.stdout, f"{repo}\n")
         self.assertIn("Already cloned", result.stderr)
 
+    def test_clone_accepts_selected_forge_on_shared_host(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({"forges": {
+            "one": {"dir": "personal", "type": "github", "host": "forge.example"},
+            "two": {"dir": "work", "type": "git", "host": "forge.example:443",
+                    "aliases": ["work-ssh"]},
+        }}))
+        repo = self.repo("work/team/demo")
+        for remote in ("https://forge.example/team/demo.git", "forge.example:team/demo",
+                       "git@work-ssh:team/demo.git"):
+            with self.subTest(remote=remote):
+                self.git(repo, "config", "remote.origin.url", remote)
+                self.assertEqual(self.cli("clone", "two:team/demo").stdout, f"{repo}\n")
+        self.git(repo, "config", "remote.origin.url", "https://forge.example:8443/team/demo")
+        self.assertEqual(self.cli("clone", "two:team/demo", code=1).stdout, "")
+        self.git(repo, "config", "remote.origin.url", "two:team/demo")
+        self.assertEqual(self.cli("clone", "two:team/demo", code=1).stdout, "")
+
+        # A host alone is ambiguous here. Only the Git forge supports a nested namespace.
+        error = self.cli("path", "https://forge.example/team/demo", code=1).stderr
+        self.assertIn("one, two", error)
+        self.assertIn("qualified slug", error)
+        self.assertEqual(self.cli("path", "https://forge.example/team/sub/demo/-/issues/42").stdout,
+                         f"{self.root}/work/team/sub/demo\n")
+
     def test_single_clone_preserves_checkout_path_bytes(self):
         parent = self.root / os.fsdecode(b"root-\xff")
         parent.mkdir()
@@ -767,6 +791,7 @@ pwd
         wrapper = self.cli("shell-init", "bash", "--name", "fm").stdout
         for origin in (
             "https://github.com/wrong/present.git",
+            "https://github.com/team/present/-/another/repo.git",
             "https://other.example/team/present.git",
             "team/present",
         ):

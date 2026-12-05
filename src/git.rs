@@ -169,7 +169,7 @@ pub fn remote(f: &Forge, slug: &str, origin: &str) -> Result<Option<String>> {
 fn write_clone_path(ctx: &Loaded, repo: &Repo) -> Result<()> {
     let path = &repo.path;
     // From the checkout root, --show-prefix adds an empty line after "true".
-    let location = git(
+    let location = checkout_git(
         path,
         &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
     );
@@ -178,17 +178,10 @@ fn write_clone_path(ctx: &Loaded, repo: &Repo) -> Result<()> {
         "{} is not a checkout",
         path.display()
     );
-    let origin = git(path, &["remote", "get-url", "origin"])?;
-    let matches = layout::parse(&origin).is_ok_and(|slug| {
-        slug.matches_host(&ctx.cfg.forges[&repo.forge])
-            && slug.owner == repo.owner
-            && slug.name == repo.name
-            && slug
-                .resolve(ctx)
-                .is_ok_and(|resolved| resolved.forge == repo.forge)
-    });
+    let origin = checkout_git(path, &["remote", "get-url", "origin"])?;
+    let remote = layout::resolve_remote(ctx, &origin, Some(&repo.forge))?;
     ensure!(
-        matches,
+        remote.forge == repo.forge && remote.owner == repo.owner && remote.name == repo.name,
         "Origin at {} does not match {}",
         path.display(),
         repo.qualified()
