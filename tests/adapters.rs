@@ -64,7 +64,9 @@ fn sync_skips_a_dirty_checkout_when_pulling() {
     tool(
         dir.path(),
         "git",
-        r#"echo "$*" >> "$HOME/calls"; [ "$1" != status ] || echo ' M changed'"#,
+        r#"if [ "$*" = "rev-parse --show-toplevel" ]; then pwd -P; exit; fi
+echo "$*" >> "$HOME/calls"
+[ "$1" != status ] || echo ' M changed'"#,
     );
     let output = Command::new(env!("CARGO_BIN_EXE_forgemap"))
         .current_dir(dir.path())
