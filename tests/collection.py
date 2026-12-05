@@ -276,6 +276,88 @@ class Collection(unittest.TestCase):
         self.assertIn("2.36", self.cli("validate", "--json").stdout)
         self.assertEqual(current.resolve(), previous)
 
+    def test_profile_binds_explicit_slug_and_discovers_current_checkout(self):
+        parent = self.repo("collection")
+        cfg = self.root / "forgemap.config.json"
+        cfg.write_text(json.dumps({
+            "root": "collection", "defaultForge": "f",
+            "forges": {"f": {"type": "git", "host": "forge.test", "dir": "f"}},
+            "profiles": {"p": {"user.name": "Override"}},
+        }))
+        self.env["FORGEMAP_CONFIG"] = str(cfg)
+        broken = parent / "f/org/broken/.git"
+        broken.mkdir(parents=True)
+        self.cli("profile", "apply", "--yes")
+        local = parent / ".git/config"
+        original = local.read_bytes()
+        self.cli("profile", "set", "p", "org/broken", code=1)
+        self.assertEqual(local.read_bytes(), original)
+        inside_broken = broken.parent / "src"
+        inside_broken.mkdir()
+        self.cli("profile", "set", "p", cwd=inside_broken, code=1)
+        self.assertEqual(local.read_bytes(), original)
+        linked = self.root / "linked"
+        self.git(parent, "worktree", "add", "--detach", str(linked))
+        nested = linked / "subdirectory"
+        nested.mkdir()
+        self.cli("profile", "set", "p", cwd=nested)
+        self.assertIn("Override", self.cli("profile", "show", cwd=nested).stdout)
+        with_exception = local.read_bytes()
+        self.cli("profile", "unset", "org/broken", code=1)
+        self.assertEqual(local.read_bytes(), with_exception)
+        self.cli("profile", "unset", cwd=inside_broken, code=1)
+        self.assertEqual(local.read_bytes(), with_exception)
+        self.cli("profile", "show", "org/broken", code=1)
+        self.cli("profile", "unset", cwd=nested)
+        self.assertNotIn("profiles/p.inc", local.read_text())
+        self.assertNotIn("Override", self.cli("profile", "show", cwd=nested).stdout)
+
+    def test_profile_respects_checkout_ownership(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({"profiles": {"p": {"user.name": "Override"}}}))
+        project = self.repo("comGithub/team/project")
+        self.cli("profile", "apply", "--yes")
+        local = project / ".git/config"
+        original = local.read_bytes()
+        self.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "true"
+        self.cli("profile", "set", "p", "team/project", code=1)
+        self.assertEqual(local.read_bytes(), original)
+        self.cli("profile", "unset", "team/project", code=1)
+        self.assertEqual(local.read_bytes(), original)
+        self.git(self.home, "config", "--global", "--add", "safe.directory", str(project))
+        self.cli("profile", "set", "p", "team/project")
+        self.assertEqual(self.git(project, "config", "user.name"), "Override")
+        self.cli("profile", "unset", "team/project")
+        self.assertNotIn("profiles/p.inc", local.read_text())
+
+    def test_profile_validates_settings_before_activating_generation(self):
+        cfg = self.root / "forgemap.config.json"
+        values = {"user.name": "Stable", "commit.gpgsign": "off",
+                  "gpg.format": "openpgp", "gpg.minTrustLevel": "FuLlY"}
+        data = {"profiles": {"p": values}, "defaultForge": "f",
+                "forges": {"f": {"type": "git", "host": "forge.test", "dir": "f", "profile": "p"}}}
+        cfg.write_text(json.dumps(data))
+        repo = self.repo("f/owner/project")
+        self.cli("profile", "apply", "--yes")
+        current = self.home / ".config/forgemap/git/current"
+        old = current.resolve()
+        global_config = (self.home / ".gitconfig").read_bytes()
+        invalid = {
+            "commit.gpgsign": "sometimes", "tag.gpgsign": "sometimes",
+            "user.useConfigOnly": "sometimes", "gpg.format": "unknown", "gpg.minTrustLevel": "unknown",
+            "gpg.ssh.allowedSignersFile": "~forgemap-missing-fixture-user/allowed",
+            "gpg.ssh.revocationFile": "~forgemap-missing-fixture-user/revoked",
+        }
+        for key, value in invalid.items():
+            with self.subTest(key=key):
+                data["profiles"]["p"] = {**values, "user.name": "Changed", key: value}
+                cfg.write_text(json.dumps(data))
+                self.assertIn(key.lower(), self.cli("profile", "apply", "--yes", code=1).stderr.lower())
+                self.assertEqual(current.resolve(), old)
+                self.assertEqual((self.home / ".gitconfig").read_bytes(), global_config)
+                self.assertEqual(self.git(repo, "config", "user.name"), "Stable")
+                self.git(repo, "commit", "-qm", "ordinary commit", "--allow-empty")
+
     def test_profile_generation_repair_and_global_update_failure(self):
         cfg = self.root / "forgemap.config.json"
         data = {"profiles": {"p": {"user.name": "One"}}, "defaultForge": "f",

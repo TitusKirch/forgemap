@@ -253,6 +253,31 @@ fn supported_git() -> Result<()> {
     Ok(())
 }
 
+fn validate_settings(name: &str, values: &Profile, staged: &Path) -> Result<()> {
+    for (key, value) in values {
+        let git_accepts = |kind: &str| {
+            Command::new("git")
+                .args(["config", "--file"])
+                .arg(staged)
+                .args(["--no-includes", "--type", kind, "--get-all", key])
+                .output()
+                .map(|out| out.status.success())
+        };
+        let valid = match key.to_ascii_lowercase().as_str() {
+            "commit.gpgsign" | "tag.gpgsign" | "user.useconfigonly" => git_accepts("bool")?,
+            "gpg.ssh.allowedsignersfile" | "gpg.ssh.revocationfile" => git_accepts("path")?,
+            "gpg.format" => matches!(value.as_str(), "openpgp" | "x509" | "ssh"),
+            "gpg.mintrustlevel" => matches!(
+                value.to_ascii_lowercase().as_str(),
+                "undefined" | "never" | "marginal" | "fully" | "ultimate"
+            ),
+            _ => true,
+        };
+        ensure!(valid, "Profile {name}: invalid value for {key}");
+    }
+    Ok(())
+}
+
 fn apply(ctx: &Loaded, yes: bool) -> Result<()> {
     supported_git()?;
     let dir = user_dir()?.join("git");
@@ -279,6 +304,13 @@ fn apply(ctx: &Loaded, yes: bool) -> Result<()> {
     fs::create_dir(stage.path().join("profiles"))?;
     for (name, text) in &entries {
         fs::write(stage.path().join(name), text)?;
+    }
+    for (name, values) in &ctx.cfg.profiles {
+        validate_settings(
+            name,
+            values,
+            &stage.path().join(format!("profiles/{name}.inc")),
+        )?;
     }
     let include = current.join("rules.inc");
     let value = include.to_str().context("Profile path is not UTF-8")?;
@@ -422,7 +454,7 @@ fn local_exception(repo: &Path, name: Option<&str>) -> Result<()> {
     if let Some(n) = name {
         let p = profile_path(n)?;
         ensure!(p.is_file(), "Profile {n} has not been applied");
-        git::git(
+        git::checkout_git(
             repo,
             &[
                 "config",
@@ -434,8 +466,7 @@ fn local_exception(repo: &Path, name: Option<&str>) -> Result<()> {
             ],
         )?;
     } else {
-        let status = Command::new("git")
-            .current_dir(repo)
+        let status = git::checkout_command(repo)?
             .args(["config", "--local", "--unset-all", "include.path", &pattern])
             .status()?;
         ensure!(
@@ -447,8 +478,7 @@ fn local_exception(repo: &Path, name: Option<&str>) -> Result<()> {
 }
 
 fn query(repo: &Path, args: &[&str]) -> Result<Vec<String>> {
-    let out = Command::new("git")
-        .current_dir(repo)
+    let out = git::checkout_command(repo)?
         .args(["config", "-z"])
         .args(args)
         .output()?;
@@ -495,7 +525,7 @@ fn remote_parts(url: &str) -> Option<(&str, &str, bool)> {
 }
 
 fn describe(ctx: &Loaded, repo: &Path) -> Result<(Vec<String>, Vec<String>)> {
-    let common = PathBuf::from(git::git(
+    let common = PathBuf::from(git::checkout_git(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?);
@@ -650,6 +680,23 @@ pub fn validate(ctx: &Loaded, repos: &[layout::Repo]) -> Vec<String> {
     warnings
 }
 
+fn current_checkout() -> Result<PathBuf> {
+    let mut path = env::current_dir()?;
+    let ascent = git::git(&path, &["rev-parse", "--show-cdup"])?;
+    // Git may step over a broken .git directory on its way to a valid parent.
+    // Bind to the first marker within its discovery range, including gitfiles.
+    for _ in Path::new(&ascent).components() {
+        match path.join(".git").symlink_metadata() {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                path.pop();
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(path)
+}
+
 pub fn run(ctx: &Loaded, args: &ArgMatches) -> Result<()> {
     let (sub, a) = args.subcommand().unwrap();
     if sub == "apply" {
@@ -661,7 +708,7 @@ pub fn run(ctx: &Loaded, args: &ArgMatches) -> Result<()> {
     let path = if let Some(s) = strarg(a, "slug") {
         layout::locate(ctx, s, true)?.path
     } else {
-        env::current_dir()?
+        current_checkout()?
     };
     match sub {
         "set" => {
