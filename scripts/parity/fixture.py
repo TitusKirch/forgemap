@@ -56,6 +56,9 @@ def create(base):
             git(path, "worktree", "add", "-q", "--detach", linked)
             git(path, "worktree", "add", "-q", "--detach", base / "external")
             rows.append([alias, "tools/linked"])
+            branch = "tools/A.branches/topic"
+            git(path, "worktree", "add", "-q", "--detach", root / forge["dir"] / branch)
+            rows.append([alias, branch])
         elif name in {"locked", "offline"}:
             checkout = base / f"{name}-checkout"
             git(path, "worktree", "add", "-q", "--detach", checkout)

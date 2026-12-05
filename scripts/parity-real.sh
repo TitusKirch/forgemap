@@ -20,6 +20,11 @@ exec bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts \
         if [ -n "${FORGEMAP_PARITY_PNPM_STORE:-}" ]; then
             cp -a "$FORGEMAP_PARITY_PNPM_STORE" "$PNPM_CONFIG_STORE_DIR"
         fi
+        head=$(git -C "$1" rev-parse --verify HEAD)
+        state=clean
+        changes=$(git -C "$1" status --porcelain)
+        if [ -n "$changes" ]; then state=modified; fi
+        printf "Source checkout: %s (%s)\n\n" "$head" "$state"
         sh "$1/scripts/parity/build.sh" "$1" /dev/shm/build >&2
         exec python3 "$1/scripts/parity/compare.py" --real \
             --ts /dev/shm/build/ts/dist/bin/forgemap.mjs --rust /dev/shm/build/target/release/forgemap

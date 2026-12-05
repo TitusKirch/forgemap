@@ -65,6 +65,62 @@ def delete_plan(result, side):
     return b"\n".join([lines[0] if lines else b"", str(result.code).encode(), ",".join(reasons).encode()])
 
 
+def linked_checkout(path, env):
+    if not (path / ".git").is_file():
+        return False
+    result = subprocess.run(
+        ["git", "-C", path, "rev-parse", "--path-format=absolute",
+         "--show-toplevel", "--git-dir", "--git-common-dir"],
+        env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    locations = result.stdout.splitlines()
+    if result.returncode or len(locations) != 3:
+        return False
+    top, git_dir, common = (Path(os.fsdecode(value)) for value in locations)
+    if not top.samefile(path) or git_dir.parent != common / "worktrees":
+        return False
+    # Git records the reverse link here, including when a worktree uses relative paths.
+    try:
+        backlink = (git_dir / "gitdir").read_bytes().rstrip(b"\r\n")
+        return (git_dir / os.fsdecode(backlink)).samefile(path / ".git")
+    except OSError:
+        return False
+
+
+def depth_diagnostics(alias, owner):
+    # S0's resolveSlug and the native layout check must both identify this owner.
+    depth = len(owner.split("/"))
+    reference = (f'Error: Forge "{alias}" (type github) does not support nested namespaces: '
+                 f'"{owner}" has {depth} segments, expected 1.')
+    native = f'Namespace {owner} exceeds the github namespace limit of 1'
+    return reference.encode(), native.encode()
+
+
+@dataclass
+class PathCheck:
+    args: list[str]
+    path: Path
+    diagnostics: tuple[bytes, bytes] | None = None
+    ambiguity: bytes | None = None
+
+
+def path_outcome(check, results):
+    left, right = results
+    if left.code != right.code or left.out != right.out:
+        return "failed"
+    if check.ambiguity is not None:
+        if (left.code == 1 and not left.out and check.ambiguity in left.err
+                and right.err.strip() == b"Multiple matching repos. Pass a qualified slug."):
+            return "ambiguous"
+    elif check.diagnostics is not None:
+        if (left.code == 1 and not left.out
+                and all(r.err.splitlines()[:1] == [reason]
+                        for r, reason in zip(results, check.diagnostics))):
+            return "depth rejection"
+    elif left.code == 0 and left.out == os.fsencode(check.path) + b"\n":
+        return "resolved"
+    return "failed"
+
+
 class Comparison:
     def __init__(self, ts, native, env, cwd):
         self.commands = [[shutil.which("node"), str(ts.resolve())], [str(native.resolve())]]
@@ -121,38 +177,56 @@ class Comparison:
         self.check("validate JSON", ["validate","--json"], expected=0 if synthetic else None)
         self.check("import offline JSON", ["import", root, "--format","json","--no-remote-check","--no-write-config"])
         if synthetic:
-            assert len(paths) == 200 and len(set(paths)) == 200
+            manifest = json.loads((self.cwd / "manifest.json").read_text())
+            expected_paths = [str(root / spec["forges"][alias]["dir"] / slug) for alias, slug in manifest]
+            assert sorted(paths) == sorted(expected_paths)
         forms = []
-        for path in paths:
+        by_slug = {}
+        for path in map(Path, paths):
             for alias, forge in spec["forges"].items():
-                base=root/forge["dir"]
-                if Path(path).is_relative_to(base):
-                    slug=Path(path).relative_to(base).as_posix()
-                    host=forge["host"]
-                    ssh_host=host.split(":")[0]
-                    variants=[[f"{alias}:{slug}"],["--cloned",slug],[f"https://{host}/{slug}.git"],
-                              [f"http://{host}/{slug}"],[f"git@{ssh_host}:{slug}.git"],[f"ssh://git@{ssh_host}:2222/{slug}.git"]]
-                    if forge["type"]=="gitlab":
-                        variants.append([f"https://{host}/{slug}/-/issues/1"])
-                    if alias==spec["defaultForge"]:
-                        variants.append([slug])
-                    for variant in variants:
-                        forms.append((["path",*variant],path))
+                base = root / forge["dir"]
+                if path.is_relative_to(base):
+                    slug = path.relative_to(base).as_posix()
+                    owner = slug.rsplit("/", 1)[0]
+                    default = alias == spec["defaultForge"]
+                    diagnostics = None
+                    if default and forge["type"] == "github" and "/" in owner and linked_checkout(path, self.env):
+                        diagnostics = depth_diagnostics(alias, owner)
+                    by_slug.setdefault(slug, []).append((path, default, diagnostics))
+                    host = forge["host"]
+                    ssh_host = host.split(":")[0]
+                    variants = [f"{alias}:{slug}", f"https://{host}/{slug}.git", f"http://{host}/{slug}",
+                                f"git@{ssh_host}:{slug}.git", f"ssh://git@{ssh_host}:2222/{slug}.git"]
+                    if forge["type"] == "gitlab":
+                        variants.append(f"https://{host}/{slug}/-/issues/1")
+                    if default:
+                        variants.append(slug)
+                    forms.extend(PathCheck(["path", variant], path, diagnostics) for variant in variants)
                     break
             else:
                 raise ValueError("listed repository is outside every configured forge")
-        def compare_path(item):
-            args,path=item
-            left,right=(self.invoke(i,args) for i in range(2))
-            # Bare --cloned can legitimately be ambiguous across configured forges.
-            ok=left.code==right.code and left.out==right.out
-            if synthetic or "--cloned" not in args:
-                ok &= left.code==0 and left.out==os.fsencode(path)+b"\n"
-            return ok
+
+        for slug, candidates in by_slug.items():
+            preferred = next((p for p, default, rejection in candidates if default and not rejection), None)
+            ambiguity = None
+            if len(candidates) > 1 and preferred is None:
+                ambiguity = f'"{slug}" matches {len(candidates)} cloned repos:'.encode()
+            for path, _, _ in candidates:
+                forms.append(PathCheck(["path", "--cloned", slug], preferred or path, ambiguity=ambiguity))
+
+        def compare_path(check):
+            return path_outcome(check, [self.invoke(i, check.args) for i in range(2)])
+
         with ThreadPoolExecutor(max_workers=4) as pool:
-            matches=list(pool.map(compare_path,forms))
-        print(f"\nPath forms matched: {sum(matches)}/{len(forms)} across {len(paths)} repositories.")
-        self.failures.extend(f"path {forms[i][0]}" for i,ok in enumerate(matches) if not ok)
+            outcomes = list(pool.map(compare_path, forms))
+        failed = outcomes.count("failed")
+        print(f"\nPath forms matched: {len(forms)-failed}/{len(forms)} across {len(paths)} repositories.")
+        print(f"Resolved: {outcomes.count('resolved')}; verified depth rejections: "
+              f"{outcomes.count('depth rejection')}; verified ambiguities: {outcomes.count('ambiguous')}.")
+        if failed:
+            self.failures.append(f"{failed} path forms")
+            if synthetic:
+                self.failures.extend(str(form.args) for form, outcome in zip(forms, outcomes) if outcome == "failed")
 
         # The release writes consola's final info message on stdout. Rust places it on stderr.
         def plan_output(r,side):
@@ -173,24 +247,26 @@ class Comparison:
             self.worktree_cases()
         else:
             if forms:
-                self.check("delete dry run",["delete",forms[0][0][1],"--dry-run"],expected=None,
+                self.check("delete dry run",["delete",forms[0].args[1],"--dry-run"],expected=None,
                            extract=delete_plan)
             self.check("cleanup dry run",["cleanup","--dry-run"],expected=None,extract=cleanup_plan)
-        print("\n| Query | v0.14.0 top five | Rust top five | Top-1 changed |\n|---|---|---|---|")
+        columns = "top five" if synthetic else "hit count (up to five)"
+        print(f"\n| Fixed query | v0.14.0 {columns} | Rust {columns} | Top-1 changed |\n|---|---|---|---|")
         for q in QUERIES:
             hits=[]
             for side in range(2):
                 r=self.invoke(side,["list",q,"--limit","5","--format","slug"])
                 assert r.code==0
                 hits.append(r.out.decode().splitlines())
-            if synthetic and q=="tools/Case" and hits[1][:1]!=[q]:
+            if q in by_slug and hits[1][:1] != [q]:
                 self.failures.append("exact fuzzy winner")
-            print(f"| {q} | {', '.join(hits[0]) or '∅'} | {', '.join(hits[1]) or '∅'} | {'yes' if hits[0][:1]!=hits[1][:1] else 'no'} |")
+            cells = [(", ".join(rows) or "∅") if synthetic else len(rows) for rows in hits]
+            print(f"| {q} | {cells[0]} | {cells[1]} | {'yes' if hits[0][:1]!=hits[1][:1] else 'no'} |")
         print("\n| Comparison | Match | TS ms | Rust ms | TS SHA-256 | Rust SHA-256 |\n|---|---|---:|---:|---|---|")
         for name,ok,ts_ms,rs_ms,left,right in self.rows:
             print(f"| {name} | {ok} | {ts_ms} | {rs_ms} | {left} | {right} |")
         print("\nMedian wall time across five fresh processes (ms, one libuv filesystem worker).")
-        for args in [["list","--format","path"],["path",forms[0][0][-1]] if forms else ["info","--json"]]:
+        for args in [["list","--format","path"],["path",forms[0].args[-1]] if forms else ["info","--json"]]:
             medians=[statistics.median(self.invoke(i,args).ms for _ in range(5)) for i in range(2)]
             print(f"- {args[0]}: TS {medians[0]:.1f}, Rust {medians[1]:.1f}")
         if synthetic:
@@ -277,7 +353,13 @@ def main():
                 env["LLVM_PROFILE_FILE"] = os.environ["LLVM_PROFILE_FILE"]
             comparison=Comparison(args.ts,args.rust,env,cfg.parent)
         print("# forgemap v0.14.0 parity\n",flush=True)
-        comparison.run(not args.real)
+        try:
+            comparison.run(not args.real)
+        except Exception:
+            if args.real:
+                # Exceptions from subprocess and filesystem calls may include paths or argv.
+                raise SystemExit("Comparison could not finish; repository details withheld.") from None
+            raise
 
 
 if __name__=="__main__":

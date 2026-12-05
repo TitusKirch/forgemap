@@ -98,6 +98,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s scripts/parity
           sh scripts/parity/build.sh "$PWD" "$RUNNER_TEMP/parity"
           python3 scripts/parity/compare.py \
             --ts "$RUNNER_TEMP/parity/ts/dist/bin/forgemap.mjs" \
