@@ -1158,7 +1158,40 @@ esac
         self.assertIn("one, two", error)
         self.assertIn("qualified slug", error)
         self.assertEqual(self.cli("path", "https://forge.example/team/sub/demo/-/issues/42").stdout,
-                         f"{self.root}/work/team/sub/demo\n")
+                         f"{self.root}/work/team/sub/demo/-/issues/42\n")
+
+    def test_clone_compares_the_entire_transport_path(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "root": "root:work" if os.name == "posix" else "root",
+            "forges": {"two": {"dir": "work", "type": "git", "host": "forge.example",
+                               "aliases": ["work-ssh"]}},
+        }))
+        root = self.root / ("root:work" if os.name == "posix" else "root")
+        repo = self.repo(root / "work/team/-/demo")
+        for remote in ("git@forge.example:team/-/demo.git",
+                       "ssh://deployer@work-ssh/team/-/demo.git",
+                       "https://forge.example/team/-/demo.git"):
+            with self.subTest(remote=remote):
+                self.git(repo, "config", "remote.origin.url", remote)
+                self.assertEqual(self.cli("clone", "two:team/-/demo").stdout, f"{repo}\n")
+        self.git(repo, "config", "remote.origin.url",
+                 "https://forge.example/team/-/demo/-/another/repo.git")
+        self.assertEqual(self.cli("clone", "two:team/-/demo", code=1).stdout, "")
+
+    def test_only_gitlab_web_input_shortens_page_links(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({"forges": {
+            "lab": {"dir": "lab", "type": "gitlab", "host": "lab.example"},
+            "plain": {"dir": "plain", "type": "git", "host": "git.example"},
+        }}))
+        page = "team/project/-/issues/42"
+        lab = self.repo("lab/team/project", "git@lab.example:team/project.git")
+        plain = self.repo(f"plain/{page}", f"https://git.example/{page}.git")
+        self.assertEqual(self.cli("clone", f"https://lab.example/{page}").stdout, f"{lab}\n")
+        self.assertEqual(self.cli("clone", f"https://git.example/{page}").stdout, f"{plain}\n")
+        self.git(lab, "remote", "set-url", "origin", f"https://lab.example/{page}.git")
+        self.assertEqual(self.cli("clone", f"https://lab.example/{page}", code=1).stdout, "")
+        for scheme in ("ssh://git@lab.example/", "git@lab.example:"):
+            self.assertEqual(self.cli("path", scheme + page).stdout, f"{self.root}/lab/{page}\n")
 
     def test_single_clone_preserves_checkout_path_bytes(self):
         parent = self.root / os.fsdecode(b"root-\xff")
@@ -1174,7 +1207,8 @@ esac
 
     def test_shell_clone_enters_one_checkout_and_preserves_batch_and_path(self):
         config = self.root / "custom.json"
-        config.write_text(json.dumps({"root": "my\nrepos"}))
+        root_name = "my\nrepos:work" if os.name == "posix" else "my\nrepos"
+        config.write_text(json.dumps({"root": root_name}))
         (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
         self.tool(
             "gh",
@@ -1203,7 +1237,7 @@ pwd
                     text=True, timeout=30,
                 )
                 self.assertEqual(out.returncode, 0, out.stderr)
-                one = str(self.root / f"my\nrepos/comGithub/team/{shell}")
+                one = str(self.root / root_name / f"comGithub/team/{shell}")
                 self.assertEqual(
                     out.stdout, "\n".join([one, one, str(self.root), one, str(self.root), ""])
                 )

@@ -74,7 +74,7 @@ fn local(r: &Repo, root: &Path) -> (Value, Option<layout::Slug>) {
                     format!("{} remotes configured; comparing origin", remotes.len()),
                 ));
             }
-            parsed = layout::parse(url).ok();
+            parsed = layout::parse_remote(url).ok();
             if let Some(s) = &parsed {
                 if s.owner != r.owner || s.name != r.name {
                     let mut f = finding(
@@ -205,10 +205,7 @@ pub fn run(a: &ArgMatches) -> Result<()> {
         let origin = report["originUrl"].as_str().unwrap_or("").to_string();
         let findings = report["findings"].as_array_mut().unwrap();
         if let Some(s) = parsed {
-            if let Some(h) = s
-                .host
-                .as_ref()
-                .or(s.alias.as_ref().filter(|_| !f.aliases.is_empty()))
+            if let Some(h) = &s.host
                 && !s.matches_host(f)
             {
                 findings.push(finding(

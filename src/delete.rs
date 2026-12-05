@@ -206,7 +206,7 @@ impl Evaluation {
         None
     }
     fn check_remote(&self, ctx: &Loaded) -> Option<String> {
-        let Ok(slug) = layout::parse(&self.origin) else {
+        let Ok(slug) = layout::parse_remote(&self.origin) else {
             return Some("remote unreachable".into());
         };
         let Some(f) = ctx.cfg.forges.get(&self.repo.forge) else {

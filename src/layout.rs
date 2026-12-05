@@ -395,6 +395,7 @@ pub struct Slug {
     pub alias: Option<String>,
     pub host: Option<String>,
     scheme: Option<String>,
+    literal_web_path: Option<String>,
     pub owner: String,
     pub name: String,
 }
@@ -406,6 +407,10 @@ enum AddressKind {
 
 pub fn parse(input: &str) -> Result<Slug> {
     parse_address(input, AddressKind::UserInput)
+}
+
+pub fn parse_remote(input: &str) -> Result<Slug> {
+    parse_address(input, AddressKind::GitRemote)
 }
 
 fn parse_address(input: &str, kind: AddressKind) -> Result<Slug> {
@@ -449,18 +454,38 @@ fn parse_address(input: &str, kind: AddressKind) -> Result<Slug> {
     } else {
         s.to_owned()
     };
-    let path = match kind {
-        AddressKind::GitRemote => {
-            ensure!(host.is_some(), "Origin does not identify a forge host");
-            ensure!(!path.contains("/-/"), "Origin contains a web page route");
-            path.as_str()
-        }
-        AddressKind::UserInput if matches!(scheme.as_deref(), Some("http" | "https")) => path
-            .split_once("/-/")
-            .map_or(path.as_str(), |(repo, _)| repo),
-        AddressKind::UserInput => path.as_str(),
+    if kind == AddressKind::GitRemote {
+        ensure!(host.is_some(), "Origin does not identify a forge host");
+    }
+    let path = if is_url {
+        path.trim_matches('/')
+    } else {
+        &path
     };
-    let path = if is_url { path.trim_matches('/') } else { path };
+    // Only a GitLab web link can identify the project before a page suffix.
+    // Keep the full path until the host has been matched to a configured forge.
+    let web_project =
+        if kind == AddressKind::UserInput && matches!(scheme.as_deref(), Some("http" | "https")) {
+            path.split_once("/-/")
+                .and_then(|(project, _)| repository_parts(project).ok())
+        } else {
+            None
+        };
+    let (owner, name) = match web_project {
+        Some(parts) => parts,
+        None => repository_parts(path)?,
+    };
+    Ok(Slug {
+        alias,
+        host,
+        scheme,
+        literal_web_path: web_project.map(|_| path.to_owned()),
+        owner: owner.into(),
+        name: name.into(),
+    })
+}
+
+fn repository_parts(path: &str) -> Result<(&str, &str)> {
     let (owner, last) = path
         .rsplit_once('/')
         .context("Expected a namespace and repository")?;
@@ -477,13 +502,7 @@ fn parse_address(input: &str, kind: AddressKind) -> Result<Slug> {
         valid(name) && owner.split('/').all(valid),
         "Invalid repository path"
     );
-    Ok(Slug {
-        alias,
-        host,
-        scheme,
-        owner: owner.into(),
-        name: name.into(),
-    })
+    Ok((owner, name))
 }
 impl Slug {
     pub fn matches_host(&self, forge: &Forge) -> bool {
@@ -533,7 +552,7 @@ impl Slug {
         })?;
         let mut eligible = Vec::new();
         for (alias, forge) in std::iter::once(first).chain(matches) {
-            if check_depth(forge, &self.owner).is_ok() {
+            if self.parts_for(forge).is_ok() {
                 if Some(alias.as_str()) == preferred {
                     return self.in_forge(ctx, alias);
                 }
@@ -551,24 +570,33 @@ impl Slug {
         }
     }
 
+    fn parts_for(&self, forge: &Forge) -> Result<(&str, &str)> {
+        let parts = match &self.literal_web_path {
+            Some(path) if forge.kind != "gitlab" => repository_parts(path)?,
+            _ => (self.owner.as_str(), self.name.as_str()),
+        };
+        check_depth(forge, parts.0)?;
+        Ok(parts)
+    }
+
     fn in_forge(&self, ctx: &Loaded, alias: &str) -> Result<Repo> {
         let f = ctx
             .cfg
             .forges
             .get(alias)
             .context("Forge is not configured")?;
-        check_depth(f, &self.owner)?;
+        let (owner, name) = self.parts_for(f)?;
         Ok(Repo {
             forge: alias.to_owned(),
-            owner: self.owner.clone(),
-            name: self.name.clone(),
-            path: ctx.root()?.join(&f.dir).join(&self.owner).join(&self.name),
+            owner: owner.into(),
+            name: name.into(),
+            path: ctx.root()?.join(&f.dir).join(owner).join(name),
         })
     }
 }
 /// Resolve an actual Git remote, preferring the checkout's existing forge when eligible.
 pub fn resolve_remote(ctx: &Loaded, origin: &str, preferred_forge: Option<&str>) -> Result<Repo> {
-    parse_address(origin, AddressKind::GitRemote)?.resolve_host(ctx, preferred_forge)
+    parse_remote(origin)?.resolve_host(ctx, preferred_forge)
 }
 
 pub fn locate(ctx: &Loaded, q: &str, cloned: bool) -> Result<Repo> {
@@ -584,18 +612,19 @@ pub fn locate(ctx: &Loaded, q: &str, cloned: bool) -> Result<Repo> {
         {
             return Ok(repo.clone());
         }
-        let alias = if slug.alias.is_some() || slug.host.is_some() {
-            Some(result?.forge)
+        let (alias, owner, name) = if slug.alias.is_some() || slug.host.is_some() {
+            let repo = result?;
+            (Some(repo.forge), repo.owner, repo.name)
         } else {
-            None
+            (None, slug.owner, slug.name)
         };
         return pick(
             &repos
                 .into_iter()
                 .filter(|r| {
                     alias.as_ref().is_none_or(|a| *a == r.forge)
-                        && r.owner == slug.owner
-                        && r.name == slug.name
+                        && r.owner == owner
+                        && r.name == name
                 })
                 .collect::<Vec<_>>(),
         );
