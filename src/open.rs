@@ -48,6 +48,9 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let target = if web {
         let url = web_url(&ctx.cfg.forges[&repo.forge], &repo)?;
         if flag(a, "print") {
+            if crate::output::structured(a) {
+                return crate::output::report(a, serde_json::json!({"url":url.as_str()}));
+            }
             println!("{url}");
             return Ok(());
         }
@@ -67,6 +70,10 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     } else {
         "xdg-open"
     };
-    Command::new(opener).arg(target).spawn()?;
-    Ok(())
+    let mut launch = Command::new(opener);
+    if crate::output::structured(a) {
+        launch.stdout(std::process::Stdio::from(std::io::stderr()));
+    }
+    launch.arg(&target).spawn()?;
+    crate::output::result(a, serde_json::json!({"opened":target}))
 }

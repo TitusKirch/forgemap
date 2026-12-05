@@ -12,6 +12,11 @@ pub fn command() -> Command {
         .version(env!("FORGEMAP_VERSION"))
         .subcommand_required(true)
         .arg_required_else_help(true)
+        .arg(
+            option("format", "Structured output (json or yaml)")
+                .global(true)
+                .value_parser(["json", "yaml"]),
+        )
         .subcommand(worktree())
         .subcommand(cd())
         .subcommand(cleanup())
@@ -187,7 +192,6 @@ fn config_migrate() -> Command {
     Command::new("migrate")
         .about("Show how to migrate a trusted TS or JS config with forgemap v0.14.0")
         .arg(option("config", "Path to the config to migrate").value_parser(value_parser!(PathBuf)))
-        .arg(option("format", "Output format (yaml or json)"))
 }
 
 fn config_init() -> Command {
@@ -260,7 +264,10 @@ fn status() -> Command {
         .about("Show branch, dirty, ahead/behind, and last commit per repo")
         .arg(flag("strict", "Exit 1 if any selected repository is dirty"))
         .arg(flag("worktrees", "Include every registered checkout"))
-        .arg(option("format", "Output format: pretty (default) or json"))
+        .arg(option(
+            "format",
+            "Output format: pretty (default), json, or yaml",
+        ))
         .arg(option("forge", "Restrict to a single forge alias"))
         .arg(option("filter", "filter").action(ArgAction::Append))
         .arg(option("query", "Fuzzy filter against <owner>/<repo>"))
@@ -336,7 +343,7 @@ fn list() -> Command {
     Command::new("list").about("List cloned repos; with a query, fuzzy-match by owner/repo and print matches").visible_alias("ls")
 .arg(flag("worktrees", "Include every registered checkout"))
         .arg(Arg::new("query").help("Optional search term (matched fuzzily against <owner>/<repo>). Omit to list every repo."))
-.arg(option("format","Output format: auto (default), pretty, path, or slug. auto picks pretty in a TTY, path when piped."))
+.arg(option("format","Output format: auto (default), pretty, path, slug, json, or yaml. auto picks pretty in a TTY, path when piped."))
 .arg(option("filter","filter").action(ArgAction::Append))
 .arg(option("limit","Maximum number of matches to print (default: unlimited)"))
 .arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
@@ -359,7 +366,7 @@ fn import() -> Command {
     Command::new("import").about("Adopt an existing repo tree: reconcile folders against git remotes and derive a config")
 .arg(Arg::new("path").help("Directory laid out as <server>/<owner>/<repo>").required(true).value_parser(value_parser!(PathBuf)))
 .arg(option("type","Layout type (currently only \"forgemap\")"))
-.arg(option("format","Output format: pretty (default) or json"))
+.arg(option("format","Output format: pretty (default), json, or yaml"))
 .arg(flag("remote-check","Check each remote for existence/moves (default true)"))
 .arg(flag("no-remote-check","Disable remote-check").conflicts_with("remote-check"))
 .arg(flag("fix","Apply corrections (move folders, repoint origin URLs)"))
@@ -414,6 +421,7 @@ fn create() -> Command {
 fn clone() -> Command {
     Command::new("clone").about("Clone one or more repos into the local layout, or discover uncloned repos")
 .arg(Arg::new("slug").help("owner/repo, forge:owner/repo, or full URL — several, space-separated, are cloned one after the other").num_args(1..).conflicts_with_all(["all","forge","namespace","owned","filter","archived","no-forks"]))
+.arg(flag("list","List eligible uncloned repositories without cloning").conflicts_with_all(["slug","all","yes","ssh","https"]))
 .arg(flag("all","Clone all filtered repositories without the picker"))
 .arg(flag("yes","Skip confirmation for --all").requires("all"))
 .arg(option("forge","Discover repositories on this forge only"))

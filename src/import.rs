@@ -1,5 +1,5 @@
 use crate::{
-    config::{self, Config, Forge, flag, print_json, strarg},
+    config::{self, Config, Forge, flag, strarg},
     git::{checkout_git, remote},
     layout::{self, Repo},
 };
@@ -116,7 +116,10 @@ pub fn run(a: &ArgMatches) -> Result<()> {
         "Unknown import type"
     );
     let format = strarg(a, "format").unwrap_or("pretty");
-    ensure!(matches!(format, "json" | "pretty"), "Invalid format");
+    ensure!(
+        matches!(format, "json" | "yaml" | "pretty"),
+        "Invalid format"
+    );
     let root = std::path::absolute(a.get_one::<PathBuf>("path").unwrap())?;
     let configured = if config::discover(&root)?.is_some() {
         config::Loaded::load_from(a, &root)?
@@ -281,8 +284,8 @@ pub fn run(a: &ArgMatches) -> Result<()> {
         doc["applied"] = json!(applied);
     }
     doc["summary"] = json!({"repos":repos.len(),"withFindings":issues,"fixable":fixes.len()});
-    if format == "json" {
-        print_json(doc)?
+    if crate::output::structured(a) {
+        crate::output::report(a, doc)?
     } else {
         println!("Scanned {} (forgemap)\n", root.display());
         if pretty.is_empty() {

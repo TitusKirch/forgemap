@@ -247,12 +247,13 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     }
     eprintln!("Created {}", repo.qualified());
     if !flag(a, "no-clone") {
-        git::clone_one(ctx, input, None, git::CloneMode::Single).with_context(|| {
+        let cloned = git::clone_one(ctx, input, a, git::CloneMode::Single).with_context(|| {
             format!(
                 "Repository created. To finish cloning, run forgemap clone {}",
                 repo.qualified()
             )
         })?;
+        return crate::output::path(a, &cloned.path);
     }
-    Ok(())
+    crate::output::result(a, serde_json::json!({"slug":repo.qualified()}))
 }

@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::ArgMatches;
 use std::{
     fs,
-    io::IsTerminal,
+    io::{IsTerminal, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -328,6 +328,7 @@ pub fn remove_checkout(
         Ok(dirty)
     };
     evaluate_target()?;
+    let mut removed = false;
     if flag(a, "dry-run") {
         eprintln!("Would remove worktree {}", selected.path.display());
     } else if confirm(
@@ -348,8 +349,12 @@ pub fn remove_checkout(
         ]);
         git(&repo.path, &args)?;
         layout::invalidate()?;
+        removed = true;
     }
-    Ok(())
+    crate::output::result(
+        a,
+        serde_json::json!({"path":selected.path.to_str(),"removed":removed}),
+    )
 }
 pub fn empties(ctx: &Loaded) -> Result<Vec<PathBuf>> {
     fn visit(p: &Path, d: usize, out: &mut Vec<PathBuf>) -> Result<bool> {
@@ -412,7 +417,8 @@ pub fn delete(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
         r.path.display()
     );
     let e = evaluate(r, None)?.context("Refusing to delete a repository without an origin")?;
-    println!("{}  {}", e.repo.qualified(), e.repo.path.display());
+    let mut out = crate::output::progress(a);
+    writeln!(out, "{}  {}", e.repo.qualified(), e.repo.path.display())?;
     let mut details = e.details();
     if e.unpushed {
         let branches = git(
@@ -452,24 +458,27 @@ pub fn delete(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
         })
     });
     if !details.is_empty() {
-        println!("  worktree and local state: {}", details.join("; "));
+        writeln!(out, "  worktree and local state: {}", details.join("; "))?;
     }
-    println!();
+    writeln!(out)?;
     if let Some(r) = blocker {
         bail!("Refusing to delete — {r}.")
     }
+    let mut deleted = false;
     if flag(a, "dry-run") {
         eprintln!("Dry run — nothing deleted.");
-        return Ok(());
-    }
-    if confirm(
+    } else if confirm(
         a,
         &format!("Type \"yes\" to delete {} locally", e.repo.slug()),
     )? {
         e.remove(ctx, a)?;
         prune(ctx)?;
+        deleted = true;
     }
-    Ok(())
+    crate::output::result(
+        a,
+        serde_json::json!({"path":e.repo.path.to_str(),"details":details,"deleted":deleted}),
+    )
 }
 pub fn cleanup(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let days = strarg(a, "days").unwrap_or("365").parse::<u32>()?;
@@ -498,11 +507,19 @@ pub fn cleanup(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     }
     candidates.sort_by_key(|e| e.age);
     kept.sort_by_key(|(e, _)| e.age);
+    let mut out = crate::output::progress(a);
+    let mut report = serde_json::json!({
+        "candidates": candidates.iter().map(|e| e.repo.path.to_str()).collect::<Vec<_>>(),
+        "kept": kept.iter().map(|(e, reason)| serde_json::json!({"path":e.repo.path.to_str(),"reason":reason})).collect::<Vec<_>>(),
+        "errors": failures.iter().map(|(r, e)| serde_json::json!({"path":r.path.to_str(),"error":e.to_string()})).collect::<Vec<_>>(),
+        "deleted": [],
+    });
     if !candidates.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{} repo(s) eligible for cleanup (idle {days}+ days, remote exists)\n",
             candidates.len()
-        );
+        )?;
         for e in &candidates {
             let mut details = e.details();
             if e.unpushed {
@@ -516,17 +533,22 @@ pub fn cleanup(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             } else {
                 format!("  {}", details.join(" "))
             };
-            println!(
+            writeln!(
+                out,
                 "  {}  {}d idle{flags}  {}",
                 e.repo.qualified(),
                 (now - e.age) / 86400,
                 e.repo.path.display()
-            );
+            )?;
         }
-        println!();
+        writeln!(out)?;
     }
     if !kept.is_empty() {
-        println!("{} idle repo(s) kept (not safe to delete):", kept.len());
+        writeln!(
+            out,
+            "{} idle repo(s) kept (not safe to delete):",
+            kept.len()
+        )?;
         for (e, mut reason) in kept {
             if !reason.starts_with("cannot inspect worktree: ") {
                 for tree in e.trees.iter().filter(|t| t.inspection_failed) {
@@ -536,29 +558,32 @@ pub fn cleanup(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
                     ));
                 }
             }
-            println!(
+            writeln!(
+                out,
                 "  {}  {}d idle — {reason}",
                 e.repo.qualified(),
                 (now - e.age) / 86400
-            );
+            )?;
         }
-        println!();
+        writeln!(out)?;
     }
     if !failures.is_empty() {
-        println!("{} repo(s) kept (evaluation failed):", failures.len());
+        writeln!(out, "{} repo(s) kept (evaluation failed):", failures.len())?;
         for (repo, error) in failures {
-            println!("  {} — {error}", repo.qualified());
+            writeln!(out, "  {} — {error}", repo.qualified())?;
         }
-        println!();
+        writeln!(out)?;
     }
     if flag(a, "dry-run") {
         let dirs = empties(ctx)?;
+        report["emptyFolders"] =
+            serde_json::json!(dirs.iter().map(|p| p.to_str()).collect::<Vec<_>>());
         if !dirs.is_empty() {
-            println!("{} empty folder(s) would be removed:", dirs.len());
+            writeln!(out, "{} empty folder(s) would be removed:", dirs.len())?;
             for p in dirs {
-                println!("  {}", p.display())
+                writeln!(out, "  {}", p.display())?;
             }
-            println!();
+            writeln!(out)?;
         }
         eprintln!(
             "{}",
@@ -568,13 +593,15 @@ pub fn cleanup(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
                 "Dry run — nothing deleted."
             }
         );
-        return Ok(());
+        return crate::output::result(a, report);
     }
     if !candidates.is_empty() && !confirm(a, "Type \"yes\" to delete these repositories locally")? {
-        return Ok(());
+        return crate::output::result(a, report);
     }
     for e in candidates {
         e.remove(ctx, a)?;
     }
-    prune(ctx)
+    prune(ctx)?;
+    report["deleted"] = report["candidates"].clone();
+    crate::output::result(a, report)
 }

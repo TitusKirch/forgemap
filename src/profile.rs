@@ -7,7 +7,7 @@ use clap::ArgMatches;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
-    io::IsTerminal,
+    io::{IsTerminal, Write},
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
@@ -278,7 +278,7 @@ fn validate_settings(name: &str, values: &Profile, staged: &Path) -> Result<()> 
     Ok(())
 }
 
-fn apply(ctx: &Loaded, yes: bool) -> Result<()> {
+fn apply(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     supported_git()?;
     let dir = user_dir()?.join("git");
     fs::create_dir_all(&dir)?;
@@ -333,16 +333,18 @@ fn apply(ctx: &Loaded, yes: bool) -> Result<()> {
     let add = if installed {
         false
     } else {
-        println!(
+        writeln!(
+            crate::output::progress(a),
             "Proposed global Git include: include.path = {}",
             quote(value)?
-        );
-        yes || (std::io::stdin().is_terminal()
-            && std::io::stderr().is_terminal()
-            && dialoguer::Confirm::new()
-                .with_prompt("Add this include to your global Git configuration?")
-                .default(false)
-                .interact()?)
+        )?;
+        flag(a, "yes")
+            || (std::io::stdin().is_terminal()
+                && std::io::stderr().is_terminal()
+                && dialoguer::Confirm::new()
+                    .with_prompt("Add this include to your global Git configuration?")
+                    .default(false)
+                    .interact()?)
     };
     let swap = tempfile::tempdir_in(&dir)?;
     let link = swap.path().join("current");
@@ -359,8 +361,14 @@ fn apply(ctx: &Loaded, yes: bool) -> Result<()> {
             &["config", "--global", "--add", "include.path", value],
         )?;
     }
+    let report = || {
+        crate::output::result(
+            a,
+            serde_json::json!({"include":value,"included":installed || add}),
+        )
+    };
     if already_current {
-        return Ok(());
+        return report();
     }
     if let Err(e) = fs::rename(&link, &current) {
         if add {
@@ -379,7 +387,7 @@ fn apply(ctx: &Loaded, yes: bool) -> Result<()> {
         return Err(e.into());
     }
     let _ = stage.keep();
-    Ok(())
+    report()
 }
 
 fn configured(ctx: &Loaded) -> bool {
@@ -524,7 +532,22 @@ fn remote_parts(url: &str) -> Option<(&str, &str, bool)> {
     }
 }
 
-fn describe(ctx: &Loaded, repo: &Path) -> Result<(Vec<String>, Vec<String>)> {
+#[derive(serde::Serialize)]
+struct IdentityValue {
+    key: String,
+    value: String,
+    scope: String,
+    origin: String,
+}
+
+#[derive(Default, serde::Serialize)]
+struct Description {
+    profiles: Vec<String>,
+    settings: Vec<IdentityValue>,
+    warnings: Vec<String>,
+}
+
+fn describe(ctx: &Loaded, repo: &Path) -> Result<Description> {
     let common = PathBuf::from(git::checkout_git(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -600,13 +623,13 @@ fn describe(ctx: &Loaded, repo: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let mut keys: BTreeSet<&str> = ["user.name", "user.email", "user.signingkey"]
         .into_iter()
         .collect();
-    let mut lines = Vec::new();
+    let mut description = Description::default();
     let consent = trusted_values()?;
     for name in &names {
         if let Some(p) = ctx.cfg.profiles.get(*name) {
             render_profile(name, p, &consent)?;
             keys.extend(p.keys().map(String::as_str));
-            lines.push(format!("Profile {name}"));
+            description.profiles.push(name.to_string());
         } else {
             warnings.push(format!("Unknown selected profile {name}"));
         }
@@ -618,7 +641,12 @@ fn describe(ctx: &Loaded, repo: &Path) -> Result<(Vec<String>, Vec<String>)> {
         let result = query(repo, &["--show-origin", "--show-scope", "--get", key])?;
         match result.as_slice() {
             [scope, origin, value] => {
-                lines.push(format!("{key} = {value} ({scope}, {origin})"));
+                description.settings.push(IdentityValue {
+                    key: key.to_owned(),
+                    value: value.clone(),
+                    scope: scope.clone(),
+                    origin: origin.clone(),
+                });
                 let generated = origin
                     .strip_prefix("file:")
                     .is_some_and(|s| Path::new(s).starts_with(&base));
@@ -641,7 +669,8 @@ fn describe(ctx: &Loaded, repo: &Path) -> Result<(Vec<String>, Vec<String>)> {
             _ => bail!("Unexpected Git config output for {key}"),
         }
     }
-    Ok((lines, warnings))
+    description.warnings = warnings;
+    Ok(description)
 }
 
 pub fn validate(ctx: &Loaded, repos: &[layout::Repo]) -> Vec<String> {
@@ -669,8 +698,9 @@ pub fn validate(ctx: &Loaded, repos: &[layout::Repo]) -> Vec<String> {
     }
     for path in dirs {
         match describe(ctx, &path) {
-            Ok((_, messages)) => warnings.extend(
-                messages
+            Ok(description) => warnings.extend(
+                description
+                    .warnings
                     .into_iter()
                     .map(|m| format!("{}: {m}", path.display())),
             ),
@@ -683,7 +713,7 @@ pub fn validate(ctx: &Loaded, repos: &[layout::Repo]) -> Vec<String> {
 pub fn run(ctx: &Loaded, args: &ArgMatches) -> Result<()> {
     let (sub, a) = args.subcommand().unwrap();
     if sub == "apply" {
-        return apply(ctx, flag(a, "yes"));
+        return apply(ctx, a);
     }
     if stale(ctx)? {
         eprintln!("Git profile files are stale; run forgemap profile apply");
@@ -700,13 +730,35 @@ pub fn run(ctx: &Loaded, args: &ArgMatches) -> Result<()> {
                 ctx.cfg.profiles.contains_key(name),
                 "Unknown profile {name}"
             );
-            local_exception(&path, Some(name))
+            local_exception(&path, Some(name))?;
+            crate::output::result(a, serde_json::json!({"path":path.to_str(),"profile":name}))
         }
-        "unset" => local_exception(&path, None),
+        "unset" => {
+            local_exception(&path, None)?;
+            crate::output::result(a, serde_json::json!({"path":path.to_str(),"profile":null}))
+        }
         "show" => {
-            let (lines, warnings) = describe(ctx, &path)?;
-            for line in lines.into_iter().chain(warnings) {
-                println!("{line}");
+            let description = describe(ctx, &path)?;
+            if crate::output::structured(a) {
+                return crate::output::report(
+                    a,
+                    serde_json::json!({"path":path.to_str(),"identity":description}),
+                );
+            }
+            for name in description.profiles {
+                println!("Profile {name}");
+            }
+            for IdentityValue {
+                key,
+                value,
+                scope,
+                origin,
+            } in description.settings
+            {
+                println!("{key} = {value} ({scope}, {origin})");
+            }
+            for warning in description.warnings {
+                println!("{warning}");
             }
             Ok(())
         }

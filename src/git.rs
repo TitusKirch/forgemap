@@ -1,5 +1,5 @@
 use crate::{
-    config::{Forge, Loaded, flag, print_json, strarg},
+    config::{Forge, Loaded, flag, strarg},
     layout::{self, Repo},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -193,8 +193,8 @@ pub fn remote(f: &Forge, slug: &str, origin: &str) -> Result<Option<String>> {
     layout::parse(&canonical)?;
     Ok(Some(canonical))
 }
-/// A single path on stdout is also the shell wrapper's destination.
-fn write_clone_path(ctx: &Loaded, repo: &Repo) -> Result<()> {
+/// Verify a single clone before offering its path for navigation.
+fn verify_clone_path(ctx: &Loaded, repo: &Repo) -> Result<()> {
     let path = &repo.path;
     // From the checkout root, --show-prefix adds an empty line after "true".
     let location = checkout_git(
@@ -214,7 +214,7 @@ fn write_clone_path(ctx: &Loaded, repo: &Repo) -> Result<()> {
         path.display(),
         repo.qualified()
     );
-    layout::write_path(path)
+    Ok(())
 }
 
 // Keep the API on the configured forge while Git uses the chosen SSH account.
@@ -284,7 +284,9 @@ pub enum CloneMode {
     Discovery,
 }
 
-pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, mode: CloneMode) -> Result<()> {
+pub fn clone_one(ctx: &Loaded, s: &str, a: &ArgMatches, mode: CloneMode) -> Result<Repo> {
+    let protocol = ["https", "ssh"].into_iter().find(|p| flag(a, p));
+    let verify_path = mode == CloneMode::Single || crate::output::structured(a);
     let parsed = layout::parse(s)?;
     let r = parsed.resolve(ctx)?;
     let r = if mode == CloneMode::Discovery {
@@ -310,11 +312,11 @@ pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, mode: CloneMode)
             "Clone destination is occupied: {}",
             r.path.display()
         );
-        if mode == CloneMode::Single {
-            write_clone_path(ctx, &r)?;
+        if verify_path {
+            verify_clone_path(ctx, &r)?;
         }
         eprintln!("Already cloned at {}", r.path.display());
-        return Ok(());
+        return Ok(r);
     }
     let protocol = protocol
         .or(f.protocol.as_deref())
@@ -356,14 +358,15 @@ pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, mode: CloneMode)
     }
     layout::invalidate()?;
     eprintln!("Cloned {}", r.qualified());
-    if mode == CloneMode::Single {
-        write_clone_path(ctx, &r)?;
+    if verify_path {
+        verify_clone_path(ctx, &r)?;
     }
-    Ok(())
+    Ok(r)
 }
 
 pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let mut failed = 0;
+    let mut results = Vec::new();
     let (slugs, mode, incomplete) = match a.get_many::<String>("slug") {
         Some(slugs) => {
             let mode = if slugs.len() == 1 {
@@ -375,21 +378,40 @@ pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
         }
         None => {
             let (slugs, incomplete) = crate::discovery::select(ctx, a)?;
+            if flag(a, "list") {
+                if crate::output::structured(a) {
+                    crate::output::report(a, json!(slugs))?;
+                } else {
+                    for slug in slugs {
+                        println!("{slug}");
+                    }
+                }
+                ensure!(!incomplete, "Repository discovery was incomplete");
+                return Ok(());
+            }
             (slugs, CloneMode::Discovery, incomplete)
         }
     };
-    let protocol = ["https", "ssh"].into_iter().find(|p| flag(a, p));
-    for s in &slugs {
-        let res = clone_one(ctx, s, protocol, mode);
-        if let Err(e) = res {
-            if mode == CloneMode::Discovery {
-                eprintln!("{s}: {e}");
-            } else {
-                eprintln!("{e}");
+    for (index, s) in slugs.iter().enumerate() {
+        let res = clone_one(ctx, s, a, mode);
+        match res {
+            Ok(repo) if crate::output::structured(a) => {
+                results.push(json!({"slug":repo.qualified(),"path":repo.path.to_str()}))
             }
-            failed += 1
+            Ok(repo) if mode == CloneMode::Single => layout::write_path(&repo.path)?,
+            Ok(_) => (),
+            Err(e) => {
+                results.push(json!({"index":index,"error":e.to_string()}));
+                if mode == CloneMode::Discovery {
+                    eprintln!("{s}: {e}");
+                } else {
+                    eprintln!("{e}");
+                }
+                failed += 1
+            }
         }
     }
+    crate::output::result(a, json!(results))?;
     ensure!(failed == 0, "{failed} clone(s) failed");
     ensure!(!incomplete, "Repository discovery was incomplete");
     Ok(())
@@ -441,7 +463,10 @@ pub fn statuses(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             Err(error) => {
                 inspection_failed = true;
                 let message = error.to_string();
-                results.push(json!({"forge":r.forge,"owner":r.owner,"repo":r.name,"localPath":r.path,"status":null,"error":message}));
+                let mut row = r.report(&r.path);
+                row["status"] = json!(null);
+                row["error"] = json!(message);
+                results.push(row);
                 let line = format!("{}  {message}", r.name);
                 pretty.push((r, line));
                 continue;
@@ -472,11 +497,14 @@ pub fn statuses(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
                 s["lastCommit"]["relativeDate"].as_str().unwrap()
             ));
         }
-        results.push(json!({"forge":r.forge,"owner":r.owner,"repo":r.name,"localPath":r.path,"status":s,"error":null}));
+        let mut row = r.report(&r.path);
+        row["status"] = s;
+        row["error"] = json!(null);
+        results.push(row);
         pretty.push((r, line.join("  ")));
     }
     match strarg(a, "format").unwrap_or("pretty") {
-        "json" => print_json(json!(results)),
+        "json" | "yaml" => crate::output::report(a, json!(results)),
         "pretty" => {
             if pretty.is_empty() {
                 eprintln!("No repos to report on.")
@@ -494,14 +522,9 @@ pub fn statuses(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     ensure!(!flag(a, "strict") || !has_dirty, "Dirty repositories found");
     Ok(())
 }
-fn sync_repo(repo: &Repo, slug: &str, pull: bool, dry_run: bool) -> Result<()> {
+fn sync_repo(repo: &Repo, slug: &str, pull: bool, dry_run: bool) -> Result<&'static str> {
     if pull && dirty(&repo.path)? {
-        if dry_run {
-            println!("Would skip {slug} (dirty)");
-        } else {
-            eprintln!("{slug} — skipped (dirty)");
-        }
-        return Ok(());
+        return Ok("skip");
     }
 
     let args: &[&str] = if pull {
@@ -513,8 +536,7 @@ fn sync_repo(repo: &Repo, slug: &str, pull: bool, dry_run: bool) -> Result<()> {
         if !pull {
             checkout_command(&repo.path)?;
         }
-        println!("Would {} {slug}", args[0]);
-        return Ok(());
+        return Ok(args[0]);
     }
 
     let result = network(
@@ -527,7 +549,7 @@ fn sync_repo(repo: &Repo, slug: &str, pull: bool, dry_run: bool) -> Result<()> {
         result.is_ok_and(|o| o.status.success()),
         "Failed to sync {slug}"
     );
-    Ok(())
+    Ok(args[0])
 }
 
 pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
@@ -549,13 +571,13 @@ pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             .entry((&repo.owner, &repo.name))
             .or_insert(0usize) += 1;
     }
-    let queue = std::sync::Mutex::new(repos.iter());
-    let errors = std::sync::atomic::AtomicUsize::new(0);
+    let queue = std::sync::Mutex::new(repos.iter().enumerate());
+    let results = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 loop {
-                    let Some(r) = queue.lock().unwrap().next() else {
+                    let Some((i, r)) = queue.lock().unwrap().next() else {
                         break;
                     };
                     let slug = if slug_counts[&(&r.owner, &r.name)] > 1 {
@@ -563,15 +585,40 @@ pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
                     } else {
                         r.slug()
                     };
-                    if let Err(error) = sync_repo(r, &slug, pull, dry_run) {
-                        errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        eprintln!("{error}");
-                    }
+                    let result = sync_repo(r, &slug, pull, dry_run);
+                    results.lock().unwrap().push((i, slug, result));
                 }
             });
         }
     });
-    ensure!(errors.into_inner() == 0, "Sync failed");
+    let mut results = results.into_inner().unwrap();
+    results.sort_by_key(|r| r.0);
+    let mut report = vec![];
+    let mut failed = false;
+    for (_, slug, result) in results {
+        match result {
+            Ok(action) => {
+                if crate::output::structured(a) {
+                    report.push(json!({"slug":slug,"action":action,"dryRun":dry_run}));
+                } else if action == "skip" {
+                    if dry_run {
+                        println!("Would skip {slug} (dirty)");
+                    } else {
+                        eprintln!("{slug} — skipped (dirty)");
+                    }
+                } else if dry_run {
+                    println!("Would {action} {slug}");
+                }
+            }
+            Err(error) => {
+                failed = true;
+                eprintln!("{error}");
+                report.push(json!({"slug":slug,"error":error.to_string()}));
+            }
+        }
+    }
+    crate::output::result(a, json!(report))?;
+    ensure!(!failed, "Sync failed");
     Ok(())
 }
 pub fn success(r: std::io::Result<Output>) -> bool {

@@ -1,5 +1,5 @@
 use crate::{
-    config::{Loaded, flag, print_json},
+    config::{Loaded, flag},
     git, layout, moves,
 };
 use anyhow::{Result, bail};
@@ -24,8 +24,8 @@ pub fn info(a: &ArgMatches) -> Result<()> {
         "release"
     };
     let data = json!({"version":version,"build":{"kind":build},"binary":{"invoked":env::args_os().next().map(PathBuf::from),"resolved":exe},"config":config});
-    if flag(a, "json") {
-        print_json(data)
+    if flag(a, "json") || crate::output::structured(a) {
+        crate::output::report(a, data)
     } else {
         println!(
             "forgemap v{version} ({build})\n  binary    {}\n  config    {}\n  root      {}",
@@ -231,8 +231,8 @@ pub fn validate(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
         }
     }
     let ok = checks.iter().all(|c| c["severity"] != "fail");
-    if flag(a, "json") {
-        print_json(json!({"ok":ok,"checks":checks}))?
+    if flag(a, "json") || crate::output::structured(a) {
+        crate::output::report(a, json!({"ok":ok,"checks":checks}))?
     } else {
         for c in checks {
             let text = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");

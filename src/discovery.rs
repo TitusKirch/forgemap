@@ -95,7 +95,7 @@ pub fn select(ctx: &Loaded, args: &ArgMatches) -> Result<(Vec<String>, bool)> {
             tty || flag(args, "yes"),
             "Refusing to clone without --yes: nobody to confirm."
         );
-    } else {
+    } else if !flag(args, "list") {
         ensure!(
             tty,
             "Pass a slug or --all --yes when no terminal is available."
@@ -164,6 +164,12 @@ pub fn select(ctx: &Loaded, args: &ArgMatches) -> Result<(Vec<String>, bool)> {
     }
     if let Some(term) = strarg(args, "filter") {
         repos = layout::rank(repos, term);
+    }
+    if flag(args, "list") {
+        return Ok((
+            repos.iter().map(layout::Repo::qualified).collect(),
+            incomplete,
+        ));
     }
     Ok((choose(&repos, &forks, all, flag(args, "yes"))?, incomplete))
 }

@@ -133,51 +133,69 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             ]
         }
     };
+    let mut out = crate::output::progress(a);
+    let mut skipped = vec![];
+    let mut moves = vec![];
     let mut plans = vec![];
     for r in selected {
         let inspected = verify_checkout_root(&r.path);
         if inspected.is_ok() && linked(&r) {
+            skipped.push(serde_json::json!({"path":r.path.to_str(),"reason":"linked"}));
             if !all {
-                println!("– {}  linked worktree — not moved by origin", r.qualified());
+                writeln!(
+                    out,
+                    "– {}  linked worktree — not moved by origin",
+                    r.qualified()
+                )?;
             }
             continue;
         }
         match inspected.and_then(|()| plan(ctx, &r, !flag(a, "no-remote-check"))) {
             Err(e) => {
-                println!("! {}  {e}", r.qualified());
+                skipped.push(serde_json::json!({"path":r.path.to_str(),"error":e.to_string()}));
+                writeln!(out, "! {}  {e}", r.qualified())?;
                 if !all {
                     return Err(e);
                 }
             }
             Ok(None) => {
+                skipped.push(serde_json::json!({"path":r.path.to_str(),"reason":"unchanged"}));
                 if !all {
-                    println!("✓ {}  already where origin points", r.qualified());
+                    writeln!(out, "✓ {}  already where origin points", r.qualified())?;
                 }
             }
             Ok(Some(p)) => {
-                println!(
+                writeln!(
+                    out,
                     "{} → {}\n  {} → {}",
                     r.qualified(),
                     p.to.qualified(),
                     r.path.display(),
                     p.to.path.display()
-                );
+                )?;
                 if p.new_url.is_some() {
-                    println!("  remote moved  origin → {}", p.to.qualified());
+                    writeln!(out, "  remote moved  origin → {}", p.to.qualified())?;
                 }
+                moves.push(serde_json::json!({"from":r.path.to_str(),"to":p.to.path.to_str(),"newOrigin":p.new_url}));
                 plans.push(p)
             }
         }
     }
+    let report = |applied: bool| {
+        crate::output::result(
+            a,
+            serde_json::json!({"dryRun":dry,"applied":applied,"moves":moves,"skipped":skipped}),
+        )
+    };
     if plans.is_empty() {
         eprintln!("Nothing to move.");
-        return Ok(());
+        return report(false);
     }
     if all && !dry && !confirm(a)? {
-        return Ok(());
+        return report(false);
     }
     for p in plans {
-        p.apply(dry, flag(a, "agents"), &mut io::stdout())?;
+        p.apply(dry, flag(a, "agents"), &mut out)?;
         if !dry && p.from.path != p.to.path {
             let base = ctx.root()?.join(&ctx.cfg.forges[&p.from.forge].dir);
             for dir in p
@@ -197,7 +215,7 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     if dry {
         eprintln!("Dry run — nothing moved.");
     }
-    Ok(())
+    report(!dry)
 }
 
 pub fn confirm(a: &ArgMatches) -> Result<bool> {

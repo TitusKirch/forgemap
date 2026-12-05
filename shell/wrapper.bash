@@ -4,6 +4,13 @@
 # Changes directory here after cd, worktree selection, or a successful single-repository clone.
 
 FORGEMAP_WRAPPER() {
+  local option
+  for option in "$@"; do
+    case "$option" in
+      --) break ;;
+      --format|--format=*) command forgemap "$@"; return $? ;;
+    esac
+  done
   if [ "$1" = "cd" ]; then
     shift
     local target

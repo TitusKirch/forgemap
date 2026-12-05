@@ -40,6 +40,14 @@ impl Repo {
     pub fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.name)
     }
+    pub fn report(&self, path: &Path) -> serde_json::Value {
+        serde_json::json!({
+            "forge": self.forge,
+            "owner": self.owner,
+            "repo": self.name,
+            "localPath": path.to_str()
+        })
+    }
     pub fn identity(&self, ctx: &Loaded) -> (String, String) {
         (self.forge.clone(), self.identity_slug(ctx, self.slug()))
     }
@@ -406,6 +414,10 @@ pub fn list(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
         rows.truncate(n.parse()?);
     }
     match strarg(a, "format").unwrap_or("auto") {
+        "json" | "yaml" => {
+            let entries: Vec<_> = rows.iter().map(|repo| repo.report(&repo.path)).collect();
+            crate::output::report(a, serde_json::json!(entries))?;
+        }
         "slug" => {
             for r in rows {
                 println!("{}", r.slug());

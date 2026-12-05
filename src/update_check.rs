@@ -186,9 +186,11 @@ pub fn after_run() -> Option<()> {
     if args.iter().any(|a| {
         matches!(
             a.as_str(),
-            "--json" | "-v" | "-V" | "--version" | "--format=json"
+            "--json" | "-v" | "-V" | "--version" | "--format=json" | "--format=yaml"
         )
-    }) || args.windows(2).any(|p| p == ["--format", "json"])
+    }) || args
+        .windows(2)
+        .any(|p| p == ["--format", "json"] || p == ["--format", "yaml"])
     {
         return None;
     }

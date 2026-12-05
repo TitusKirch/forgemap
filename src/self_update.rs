@@ -30,13 +30,18 @@ pub fn run(args: &ArgMatches) -> Result<i32> {
                     .map(|c| c.latest.as_str()),
             )
             .with_context(|| blocker.clone().unwrap_or_default())?;
-        println!("{cmd}");
+        if crate::output::structured(args) {
+            crate::output::report(args, json!({"command":cmd}))?;
+        } else {
+            println!("{cmd}");
+        }
         return Ok(0);
     }
     let dev = install.kind == Kind::Linked;
     // Capture the running install before network access or prompting. A concurrent
     // updater may move a new version into the same path while this process waits.
-    let applying = !args.get_flag("json") && !args.get_flag("check");
+    let report = args.get_flag("json") || crate::output::structured(args);
+    let applying = !report && !args.get_flag("check");
     let before = if applying && install.kind == Kind::Curl && blocker.is_none() {
         Some(identity(&install.binary)?)
     } else {
@@ -55,21 +60,24 @@ pub fn run(args: &ArgMatches) -> Result<i32> {
         update_check::record(source, v);
     }
     let command = install.command(latest);
-    if args.get_flag("json") {
-        crate::config::print_json(json!({
-            "current": VERSION,
-            "latest": latest,
-            "outdated": outdated,
-            "install": {
-                "kind": install.kind,
-                "packageRoot": install.wrapper,
-                "reason": install.reason(),
-                "writable": install.writable
-            },
-            "blocked": blocker,
-            "command": command,
-            "error": lookup.as_ref().err().map(ToString::to_string)
-        }))?;
+    if report {
+        crate::output::report(
+            args,
+            json!({
+                "current": VERSION,
+                "latest": latest,
+                "outdated": outdated,
+                "install": {
+                    "kind": install.kind,
+                    "packageRoot": install.wrapper,
+                    "reason": install.reason(),
+                    "writable": install.writable
+                },
+                "blocked": blocker,
+                "command": command,
+                "error": lookup.as_ref().err().map(ToString::to_string)
+            }),
+        )?;
         return Ok(i32::from(dev || lookup.is_err() || outdated == Some(true)));
     }
     if dev {

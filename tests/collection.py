@@ -69,6 +69,101 @@ class Collection(unittest.TestCase):
             self.git(p, "update-ref", "refs/remotes/origin/main", "HEAD")
         return p
 
+    def test_agent_discovery_formats(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        repo = self.repo("comGithub/team/project")
+        row = {"forge": "github", "owner": "team", "repo": "project", "localPath": str(repo)}
+        self.assertEqual(json.loads(self.cli("ls", "--format", "json").stdout), [row])
+        self.assertEqual(json.loads(self.cli("--format", "json", "ls").stdout), [row])
+        self.assertIn("localPath:", self.cli("ls", "--format", "yaml").stdout)
+        self.assertEqual(self.cli("path", "--cloned", "team/project").stdout, str(repo) + "\n")
+        self.assertEqual(
+            json.loads(self.cli("path", "--format=json", "--cloned", "team/project").stdout),
+            {"path": str(repo)},
+        )
+
+    def test_agent_checkout_reports(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        repo = self.repo("comGithub/team/project", "git@github.com:team/project.git")
+        self.assertIn("localPath:", self.cli("status", "--format=yaml").stdout)
+        self.assertEqual(
+            json.loads(self.cli("clone", "team/project", "--format=json").stdout),
+            [{"slug": "github:team/project", "path": str(repo)}],
+        )
+        linked = repo / ".worktrees" / "topic"
+        self.assertEqual(
+            json.loads(self.cli("wt", "add", "topic", "--format=json", cwd=repo).stdout),
+            {"branch": "topic", "path": str(linked)},
+        )
+        self.assertEqual(
+            json.loads(self.cli("cd", "team/project@topic", "--format=json").stdout),
+            {"path": str(linked)},
+        )
+        (self.root / "comGithub/team/occupied").mkdir()
+        partial = self.cli("clone", "team/project", "team/occupied", "--format=json", code=1)
+        batch = json.loads(partial.stdout)
+        self.assertEqual(batch[0]["path"], str(repo))
+        self.assertIn("error", batch[1])
+        self.assertNotIn("path", batch[1])
+        records = json.loads(self.cli("ls", "--worktrees", "--format=json").stdout)
+        self.assertEqual({row["localPath"] for row in records}, {str(repo), str(linked)})
+        self.assertIn("branch:", self.cli("status", "--worktrees", "--format=yaml").stdout)
+
+    def test_agent_remote_discovery_never_clones(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        self.tool("gh", """test "$1" = api || exit 10
+echo '[{"full_name":"team/project","archived":false}]'""")
+        found = self.cli("clone", "--list", "--format=json")
+        self.assertEqual(json.loads(found.stdout), ["github:team/project"])
+        self.assertFalse((self.root / "comGithub").exists())
+        self.cli("clone", "--list", "--all", "--yes", code=2)
+
+    def test_agent_format_bypasses_shell_navigation(self):
+        (self.root / "forgemap.config.json").write_text("{}")
+        repo = self.repo("comGithub/team/project")
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        for shell in ("bash", "zsh", "fish", "powershell"):
+            exe = shutil.which("pwsh" if shell == "powershell" else shell)
+            if not exe:
+                continue
+            with self.subTest(shell=shell):
+                wrapper = self.cli("shell-init", shell, "--name", "fm").stdout
+                invocation = "fm cd team/project --format=json"
+                if shell == "powershell":
+                    args = [exe, "-NoProfile", "-Command", wrapper + "\n" + invocation + "\n(Get-Location).Path"]
+                else:
+                    args = [exe, "-c", wrapper + "\n" + invocation + "\npwd"]
+                out = subprocess.run(args, cwd=self.root, env=self.env, capture_output=True,
+                                     text=True, timeout=30, check=True)
+                document, cwd = out.stdout.rstrip("\n").rsplit("\n", 1)
+                self.assertEqual(json.loads(document), {"path": str(repo)})
+                self.assertEqual(cwd, str(self.root))
+
+    def test_agent_management_reports(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        repo = self.repo("comGithub/team/project", "git@github.com:team/project.git")
+        self.tool("gh", "echo team/project")
+        def report(*args):
+            return json.loads(self.cli(*args, "--format=json").stdout)
+        self.assertEqual(report("sync", "--dry-run")[0]["action"], "fetch")
+        self.assertEqual(report("move", "--all", "--dry-run", "--no-remote-check")["moves"], [])
+        self.assertEqual(report("delete", "team/project", "--dry-run")["deleted"], False)
+        self.assertEqual(report("cleanup", "--dry-run")["candidates"], [str(repo)])
+        self.assertEqual(report("profile", "show", "team/project")["path"], str(repo))
+        self.assertEqual(report("open", "team/project", "--print")["url"], "https://github.com/team/project")
+        self.assertEqual(report("config", "show")["configFile"], str(config))
+        for sub in ("shell-init", "completion"):
+            self.assertEqual(report(sub, "bash")["script"], self.cli(sub, "bash").stdout)
+        self.assertTrue(repo.is_dir())
+
     def test_worktree_navigation(self):
         config = self.root / "forgemap.config.json"
         config.write_text("{}")

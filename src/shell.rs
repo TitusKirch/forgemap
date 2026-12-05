@@ -1,37 +1,32 @@
 use crate::config::{flag, home, strarg};
 use anyhow::{Context, Result, bail, ensure};
 use clap::ArgMatches;
-use std::{env, fs, path::Path};
+use std::{env, fs, io::Write, path::Path};
 
 pub const COMPLETE_ENV: &str = "FORGEMAP_COMPLETE";
 
-fn completion(shell: &str, name: &str) -> Result<()> {
+fn completion(shell: &str, name: &str, out: &mut Vec<u8>) -> Result<()> {
     let script = match shell {
         "bash" => Some(include_str!("../shell/completion.bash")),
         "powershell" => Some(include_str!("../shell/completion.ps1")),
         _ => None,
     };
     if let Some(script) = script {
-        print!("{}", script.replace("FORGEMAP_WRAPPER", name));
+        write!(out, "{}", script.replace("FORGEMAP_WRAPPER", name))?;
         return Ok(());
     }
     let shells = clap_complete::env::Shells::builtins();
     let adapter = shells.completer(shell).context("Unsupported shell")?;
     if shell == "zsh" {
-        println!(
+        writeln!(
+            out,
             "if [[ -o interactive ]] && (( ! $+functions[compdef] )); then autoload -Uz compinit && compinit; fi"
-        );
-        println!("if (( $+functions[compdef] )); then");
+        )?;
+        writeln!(out, "if (( $+functions[compdef] )); then")?;
     }
-    adapter.write_registration(
-        COMPLETE_ENV,
-        "forgemap",
-        name,
-        "forgemap",
-        &mut std::io::stdout(),
-    )?;
+    adapter.write_registration(COMPLETE_ENV, "forgemap", name, "forgemap", out)?;
     if shell == "zsh" {
-        println!("fi");
+        writeln!(out, "fi")?;
     }
     Ok(())
 }
@@ -69,9 +64,8 @@ pub fn run(action: &str, a: &ArgMatches) -> Result<()> {
         _ => bail!("Unsupported shell"),
     };
     if !flag(a, "install") {
-        if action == "completion" {
-            completion(shell, name)?;
-        } else {
+        let mut script = Vec::new();
+        if action == "shell-init" {
             let wrapper = if shell == "fish" {
                 include_str!("../shell/wrapper.fish")
             } else if shell == "powershell" {
@@ -79,9 +73,16 @@ pub fn run(action: &str, a: &ArgMatches) -> Result<()> {
             } else {
                 include_str!("../shell/wrapper.bash")
             };
-            print!("{}", wrapper.replace("FORGEMAP_WRAPPER", name));
-            completion(shell, name)?;
+            write!(script, "{}", wrapper.replace("FORGEMAP_WRAPPER", name))?;
         }
+        completion(shell, name, &mut script)?;
+        if crate::output::structured(a) {
+            return crate::output::report(
+                a,
+                serde_json::json!({"shell":shell,"script":String::from_utf8(script)?}),
+            );
+        }
+        std::io::stdout().write_all(&script)?;
         return Ok(());
     }
     let file = if shell == "powershell" {
@@ -125,7 +126,7 @@ pub fn run(action: &str, a: &ArgMatches) -> Result<()> {
         fs::write(&file, encode_profile(&next, bom))?;
     }
     eprintln!("Shell integration in {}", file.display());
-    Ok(())
+    crate::output::result(a, serde_json::json!({"shell":shell,"path":file.to_str()}))
 }
 
 const UTF16_LE: &[u8] = &[0xff, 0xfe];

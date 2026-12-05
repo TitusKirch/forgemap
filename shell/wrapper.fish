@@ -2,6 +2,15 @@
 #   forgemap shell-init fish | source
 
 function FORGEMAP_WRAPPER --description "forgemap with checkout navigation"
+  for option in $argv
+    switch "$option"
+      case --
+        break
+      case --format '--format=*'
+        command forgemap $argv
+        return $status
+    end
+  end
   if test (count $argv) -ge 1 -a "$argv[1]" = "cd"
     set --erase argv[1]
     set target ""

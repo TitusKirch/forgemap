@@ -224,11 +224,11 @@ pub fn path(ctx: &Loaded, query: &str) -> Result<PathBuf> {
 pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let repo = context(ctx)?;
     if let Some(("add", args)) = a.subcommand() {
-        return add(
-            ctx,
-            &repo,
-            strarg(args, "branch").unwrap(),
-            strarg(args, "base"),
+        let branch = strarg(args, "branch").unwrap();
+        let path = add(ctx, &repo, branch, strarg(args, "base"))?;
+        return crate::output::result(
+            args,
+            serde_json::json!({"branch":branch,"path":path.to_str()}),
         );
     }
     let trees = records(&repo.path)?;
@@ -256,10 +256,10 @@ pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             && q.split_once('@')
                 .is_some_and(|(slug, _)| slug.contains('/'))
     }) {
-        return layout::write_path(&path(ctx, address)?);
+        return crate::output::path(a, &path(ctx, address)?);
     }
     let choice = select(&repo, &trees, filter, true)?;
-    layout::write_path(&choice.path)
+    crate::output::path(a, &choice.path)
 }
 
 fn worktree_dir(ctx: &Loaded, repo: &Repo) -> Result<PathBuf> {
@@ -328,7 +328,7 @@ fn exclude_dir(repo: &Path, directory: &Path) -> Result<()> {
     Ok(())
 }
 
-fn add(ctx: &Loaded, repo: &Repo, branch: &str, base: Option<&str>) -> Result<()> {
+fn add(ctx: &Loaded, repo: &Repo, branch: &str, base: Option<&str>) -> Result<PathBuf> {
     let cwd = env::current_dir()?;
     ensure!(
         !branch.starts_with('-')
@@ -411,10 +411,19 @@ fn add(ctx: &Loaded, repo: &Repo, branch: &str, base: Option<&str>) -> Result<()
     }
     git(&cwd, &args)?;
     eprintln!("Created worktree at {}", dest.display());
-    Ok(())
+    Ok(dest)
 }
 
 impl Checkout {
+    fn report(&self, repo: &Repo) -> serde_json::Value {
+        let mut row = repo.report(&self.path);
+        row["branch"] = serde_json::json!(self.branch);
+        row["head"] = serde_json::json!(self.head);
+        row["locked"] = serde_json::json!(self.locked);
+        row["prunable"] = serde_json::json!(self.prunable);
+        row
+    }
+
     fn address(&self, repo: &Repo) -> String {
         match &self.branch {
             Some(branch) => format!("{}@{branch}", repo.qualified()),
@@ -493,9 +502,16 @@ pub fn collection(ctx: &Loaded, a: &ArgMatches, command: &str) -> Result<()> {
             }
             _ => bail!("Multiple matching worktrees. Pass a worktree address."),
         };
-        return layout::write_path(&rows[index].1.path);
+        return crate::output::path(a, &rows[index].1.path);
     }
     if command == "list" {
+        if crate::output::structured(a) {
+            let records: Vec<_> = rows
+                .iter()
+                .map(|(repo, tree, _)| tree.report(repo))
+                .collect();
+            return crate::output::report(a, json!(records));
+        }
         for (repo, tree, _) in rows {
             match strarg(a, "format").unwrap_or("auto") {
                 "slug" => println!("{}", tree.address(repo)),
@@ -508,14 +524,20 @@ pub fn collection(ctx: &Loaded, a: &ArgMatches, command: &str) -> Result<()> {
         return Ok(());
     }
     let format = strarg(a, "format").unwrap_or("pretty");
-    ensure!(matches!(format, "pretty" | "json"), "Invalid status format");
+    ensure!(
+        matches!(format, "pretty" | "json" | "yaml"),
+        "Invalid status format"
+    );
     let mut result = vec![];
     let mut failed = !discovery_errors.is_empty();
     for (repo, error) in discovery_errors {
         if format == "pretty" {
             println!("{}  {}  {error}", repo.qualified(), repo.path.display());
         } else {
-            result.push(json!({"forge":repo.forge,"owner":repo.owner,"repo":repo.name,"localPath":repo.path,"status":null,"error":error}));
+            let mut row = repo.report(&repo.path);
+            row["status"] = json!(null);
+            row["error"] = json!(error);
+            result.push(row);
         }
     }
     let mut dirty = false;
@@ -549,11 +571,14 @@ pub fn collection(ctx: &Loaded, a: &ArgMatches, command: &str) -> Result<()> {
             });
             println!("{}  {state}", tree.description(parent));
         } else {
-            result.push(json!({"forge":parent.forge,"owner":parent.owner,"repo":parent.name,"localPath":tree.path,"branch":tree.branch,"head":tree.head,"locked":tree.locked,"prunable":tree.prunable,"status":status,"error":error}));
+            let mut row = tree.report(parent);
+            row["status"] = json!(status);
+            row["error"] = json!(error);
+            result.push(row);
         }
     }
-    if format == "json" {
-        crate::config::print_json(json!(result))?;
+    if crate::output::structured(a) {
+        crate::output::report(a, json!(result))?;
     }
     ensure!(!failed, "Could not inspect every checkout");
     ensure!(

@@ -77,4 +77,49 @@ fn clone_error_never_echoes_credentials() {
     for sensitive in ["secret", "private", "for-testing"] {
         assert!(!text.contains(sensitive));
     }
+    let out = cli(
+        dir.path(),
+        &[
+            "clone",
+            "--format=json",
+            "https://secret:private@elsewhere.test/group/repo?token=for-testing",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let failures: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(failures[0]["error"].is_string());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    for sensitive in ["secret", "private", "for-testing"] {
+        assert!(!stdout.contains(sensitive));
+    }
+}
+
+#[test]
+fn json_and_yaml_describe_the_same_results() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("forgemap.config.json"), "{}").unwrap();
+    for args in [
+        vec!["path", "team/project"],
+        vec!["list", "--worktrees"],
+        vec!["status", "--no-cache"],
+        vec!["config", "show"],
+        vec!["info"],
+        vec!["validate"],
+        vec!["shell-init", "bash"],
+        vec!["completion", "fish"],
+        vec!["import", ".", "--no-write-config", "--no-remote-check"],
+    ] {
+        let formatted = |format| {
+            let mut args = args.clone();
+            args.extend(["--format", format]);
+            cli(dir.path(), &args)
+        };
+        let json = formatted("json");
+        let yaml = formatted("yaml");
+        assert_eq!(json.status.code(), yaml.status.code(), "{args:?}");
+        let expected: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        let actual: serde_json::Value =
+            serde_saphyr::from_str(std::str::from_utf8(&yaml.stdout).unwrap()).unwrap();
+        assert_eq!(actual, expected, "{args:?}");
+    }
 }

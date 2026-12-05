@@ -265,6 +265,13 @@ impl Loaded {
         Ok(std::path::absolute(p)?)
     }
 }
+pub fn print_json(value: Value) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut out, &value)?;
+    writeln!(out)?;
+    Ok(())
+}
+
 pub fn strarg<'a>(a: &'a ArgMatches, k: &str) -> Option<&'a str> {
     a.try_get_one::<String>(k)
         .ok()
@@ -277,10 +284,6 @@ pub fn flag(a: &ArgMatches, k: &str) -> bool {
         .flatten()
         .copied()
         .unwrap_or(false)
-}
-pub fn print_json(v: Value) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(&v)?);
-    Ok(())
 }
 
 fn yaml_patch(map: &yaml_edit::Mapping, before: &Value, after: &Value) -> Result<()> {
@@ -472,7 +475,10 @@ pub fn edit(action: &str, a: &ArgMatches) -> Result<()> {
             .default(false)
             .interact()?
     {
-        return Ok(());
+        return crate::output::result(
+            a,
+            json!({"configFile":p.to_str(),"forge":key,"applied":false}),
+        );
     }
     if creating {
         let dir = p.parent().context("missing parent")?;
@@ -481,9 +487,14 @@ pub fn edit(action: &str, a: &ArgMatches) -> Result<()> {
             "A config already exists in {}",
             dir.display()
         );
-        return write_new(&serde_json::from_value(after)?, &p, false);
+        write_new(&serde_json::from_value(after)?, &p, false)?;
+    } else {
+        write_changes(&p, &text, &before, &after)?;
     }
-    write_changes(&p, &text, &before, &after)
+    crate::output::result(
+        a,
+        json!({"configFile":p.to_str(),"forge":key,"applied":true}),
+    )
 }
 pub fn save_derived(cfg: &Config, dir: &Path, force: bool, augment: bool) -> Result<()> {
     fs::create_dir_all(dir)?;
@@ -538,17 +549,23 @@ fn write_new(cfg: &Config, target: &Path, force: bool) -> Result<()> {
 pub fn command(a: &ArgMatches) -> Result<()> {
     let (sub, a) = a.subcommand().unwrap();
     match sub {
-        "init" => save_derived(
-            &Config::default(),
-            a.get_one::<PathBuf>("out")
+        "init" => {
+            let dir = a
+                .get_one::<PathBuf>("out")
                 .map(PathBuf::as_path)
-                .unwrap_or(Path::new(".")),
-            flag(a, "force"),
-            false,
-        ),
+                .unwrap_or(Path::new("."));
+            save_derived(&Config::default(), dir, flag(a, "force"), false)?;
+            crate::output::result(
+                a,
+                json!({"configFile": dir.join("forgemap.config.yaml").to_str()}),
+            )
+        }
         "show" => {
             let ctx = Loaded::load(a)?;
-            print_json(json!({"configFile":ctx.file,"cwd":ctx.dir,"config":ctx.cfg}))
+            crate::output::report(
+                a,
+                json!({"configFile":ctx.file,"cwd":ctx.dir,"config":ctx.cfg}),
+            )
         }
         "migrate" => {
             let loaded = Loaded::load(a)?;

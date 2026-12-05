@@ -9,7 +9,7 @@ mod git;
 mod import;
 mod inspect;
 mod install;
-use forgemap::layout;
+use forgemap::{layout, output};
 mod moves;
 mod open;
 mod profile;
@@ -44,6 +44,14 @@ fn run() -> Result<()> {
         "validate" => inspect::validate(&Loaded::load(a)?, a),
         "info" => inspect::info(a),
         "config" => config::command(a),
+        "cd" if output::structured(a) => {
+            let ctx = profile::load(a)?;
+            if let Some(slug) = strarg(a, "slug") {
+                output::path(a, &worktrees::path(&ctx, slug)?)
+            } else {
+                worktrees::collection(&ctx, a, "pick")
+            }
+        }
         "cd" => bail!("Source the shell wrapper: eval \"$(forgemap shell-init)\""),
         "pick" if flag(a, "worktrees") => worktrees::collection(&profile::load(a)?, a, "pick"),
         "pick" => {
@@ -52,7 +60,7 @@ fn run() -> Result<()> {
                 a,
                 strarg(a, "query"),
             );
-            layout::write_path(&layout::pick(&rows)?.path)
+            output::path(a, &layout::pick(&rows)?.path)
         }
         "worktree" => worktrees::run(&profile::load(a)?, a),
         "open" => open::run(&profile::load(a)?, a),
@@ -60,11 +68,12 @@ fn run() -> Result<()> {
         "self-update" => std::process::exit(self_update::run(a)?),
         "list" if flag(a, "worktrees") => worktrees::collection(&profile::load(a)?, a, "list"),
         "list" => layout::list(&profile::load(a)?, a),
-        "path" if flag(a, "cloned") => layout::write_path(&worktrees::path(
-            &profile::load(a)?,
-            strarg(a, "slug").unwrap(),
-        )?),
-        "path" => layout::write_path(
+        "path" if flag(a, "cloned") => output::path(
+            a,
+            &worktrees::path(&profile::load(a)?, strarg(a, "slug").unwrap())?,
+        ),
+        "path" => output::path(
+            a,
             &layout::locate(
                 &profile::load(a)?,
                 strarg(a, "slug").unwrap(),

@@ -77,9 +77,9 @@ fn decorate(cmd: Command, parent: &str) -> Command {
             ("forge", _, "protocol") => &["ssh", "https"],
             ("forge", _, "type") => &["github", "gitlab", "git", "gitea", "codeberg"],
             (_, "import", "type") => &["forgemap"],
-            (_, "list", "format") => &["auto", "pretty", "path", "slug"],
+            (_, "list", "format") => &["auto", "pretty", "path", "slug", "json", "yaml"],
             ("config", "migrate", "format") => &["yaml", "json"],
-            (_, "status" | "import", "format") => &["pretty", "json"],
+            (_, "status" | "import", "format") => &["pretty", "json", "yaml"],
             _ => &[],
         };
         if !fixed.is_empty() {
