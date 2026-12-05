@@ -1,6 +1,6 @@
 use crate::{
     config::{Loaded, flag, print_json},
-    git, layout,
+    git, layout, moves,
 };
 use anyhow::{Result, bail};
 use clap::ArgMatches;
@@ -99,6 +99,9 @@ pub fn validate(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             continue;
         }
         push(&name, "ok", "on PATH".into());
+        if flag(a, "fix") {
+            continue;
+        }
         if cmd == "gh" {
             if git::success(Command::new("gh").args(["auth", "status"]).output()) {
                 push("gh auth", "ok", "authenticated".into())
@@ -155,6 +158,69 @@ pub fn validate(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             count += &format!(" (+{} more)", layout.hints.len() - 5);
         }
         push("layout", "warn", count)
+    }
+    let mut plans = vec![];
+    for repo in &layout.repos {
+        if moves::linked(repo) {
+            continue;
+        }
+        let message = match moves::plan(ctx, repo, false) {
+            Ok(None) => continue,
+            Ok(Some(p)) => {
+                let reason = if repo.qualified().eq_ignore_ascii_case(&p.to.qualified()) {
+                    "case-only mismatch"
+                } else {
+                    "folder disagrees with origin"
+                };
+                let detail = format!(
+                    "{}: {reason}; expected {}",
+                    repo.path.display(),
+                    p.to.path.display()
+                );
+                plans.push(p);
+                detail
+            }
+            Err(err) => format!("{}: {err}", repo.path.display()),
+        };
+        push("origin layout", "warn", message);
+    }
+    let mut destinations = std::collections::HashMap::new();
+    for p in &plans {
+        *destinations.entry(p.to.path.clone()).or_insert(0) += 1;
+    }
+    plans.retain(|p| {
+        if destinations[&p.to.path] == 1 {
+            true
+        } else {
+            push(
+                "origin layout",
+                "warn",
+                format!(
+                    "{}: multiple checkouts target {}",
+                    p.from.path.display(),
+                    p.to.path.display()
+                ),
+            );
+            false
+        }
+    });
+    if flag(a, "fix") && !plans.is_empty() {
+        for p in &plans {
+            eprintln!("{} → {}", p.from.path.display(), p.to.path.display());
+        }
+        if moves::confirm(a)? {
+            for p in plans {
+                let (severity, message) =
+                    match p.apply(false, flag(a, "agents"), &mut std::io::stderr()) {
+                        Ok(()) => (
+                            "ok",
+                            format!("moved {} to {}", p.from.path.display(), p.to.path.display()),
+                        ),
+                        Err(e) => ("fail", format!("{}: {e:#}", p.from.path.display())),
+                    };
+                push("layout repair", severity, message);
+            }
+        }
     }
     let ok = checks.iter().all(|c| c["severity"] != "fail");
     if flag(a, "json") {

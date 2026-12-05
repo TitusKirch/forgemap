@@ -491,6 +491,8 @@ dependencies = [
  "minisign-verify",
  "nucleo-matcher",
  "rusqlite",
+ "rustix",
+ "same-file",
  "serde",
  "serde-saphyr",
  "serde_json",

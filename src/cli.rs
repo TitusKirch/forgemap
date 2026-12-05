@@ -205,6 +205,12 @@ fn config_init() -> Command {
 fn validate() -> Command {
     Command::new("validate")
         .about("Preflight: check the config schema, required CLI tools, and root directory")
+        .arg(flag(
+            "fix",
+            "Move misplaced checkouts to their local origin's layout path",
+        ))
+        .arg(flag("agents", "Carry agent session state when moving a checkout").requires("fix"))
+        .arg(flag("yes", "Skip confirmation for layout repairs").requires("fix"))
         .arg(flag("json", "Emit a machine-readable JSON report"))
         .arg(
             option(
@@ -313,7 +319,7 @@ fn open() -> Command {
 
 fn move_command() -> Command {
     Command::new("move").about("Move a repo to where its origin points — after a rename, a transfer, or an origin you repointed by hand")
-.arg(Arg::new("repo").help("Repo to move: slug or fuzzy query (default: the repo you are in)"))
+.arg(Arg::new("repo").help("Repo to move: slug, fuzzy query, or explicit checkout path (default: current repo)"))
 .arg(flag("all","Move every repo whose folder does not match its origin"))
 .arg(flag("remote-check","Ask the forge whether the remote moved, and repoint origin too"))
 .arg(flag("no-remote-check","Disable remote-check").conflicts_with("remote-check"))

@@ -174,7 +174,20 @@ class Comparison:
             if fmt == "path":
                 paths = listing[0].out.decode().splitlines()
         self.check("status JSON", ["status","--format","json"])
-        self.check("validate JSON", ["validate","--json"], expected=0 if synthetic else None)
+        def validation(result, side):
+            data = json.loads(result.out)
+            if side == 1:
+                # The Rust CLI also diagnoses origin-to-layout drift. Verify the
+                # fixture's new finding, then compare every check S0 implemented.
+                drift = [c for c in data["checks"] if c["name"] == "origin layout"]
+                if synthetic:
+                    source = root / "comGithub/tools/old-name"
+                    target = source.with_name("renamed")
+                    assert drift == [{"name": "origin layout", "severity": "warn",
+                                      "message": f"{source}: folder disagrees with origin; expected {target}"}]
+                data["checks"] = [c for c in data["checks"] if c["name"] != "origin layout"]
+            return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
+        self.check("validate JSON", ["validate","--json"], expected=0 if synthetic else None, extract=validation)
         self.check("import offline JSON", ["import", root, "--format","json","--no-remote-check","--no-write-config"])
         if synthetic:
             manifest = json.loads((self.cwd / "manifest.json").read_text())

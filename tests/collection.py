@@ -25,6 +25,7 @@ class Collection(unittest.TestCase):
             "PATH": str(self.tools) + os.pathsep + os.defpath,
             "HOME": str(self.home),
             "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CEILING_DIRECTORIES": str(self.root),
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_AUTHOR_NAME": "Fixture",
             "GIT_COMMITTER_NAME": "Fixture",
@@ -502,6 +503,145 @@ class Collection(unittest.TestCase):
             self.assertEqual(
                 db.execute("select cwd from threads").fetchall(), [(new_path + "/src",)]
             )
+
+    def test_validate_reports_origin_drift_and_case_without_changing_the_layout(self):
+        self.tool("gh", "exit 0")
+        old = self.repo("comGithub/team/OLD", "git@github.com:team/old.git")
+        moved = self.repo("comGithub/team/source", "git@github.com:elsewhere/project.git")
+        plain = self.root / "comGithub/team/notes"
+        plain.mkdir()
+        checks = json.loads(self.cli("validate", "--json").stdout)["checks"]
+        warnings = [row["message"] for row in checks if row["severity"] == "warn"]
+        self.assertTrue(any("case" in msg and str(old) in msg for msg in warnings), warnings)
+        self.assertTrue(any(str(moved) in msg and "elsewhere/project" in msg for msg in warnings))
+        self.assertTrue(any(str(plain) in msg for msg in warnings))
+        self.assertTrue(old.exists() and moved.exists() and plain.exists())
+
+    def test_validate_fix_confirms_moves_and_preserves_non_repositories(self):
+        requests = self.root / "gh-requests"
+        self.tool("gh", f'echo "$*" >> "{requests}"; test "$1" = auth')
+        old = self.repo("comGithub/team/OLD", "git@github.com:team/old.git")
+        moved = self.repo("comGithub/team/source", "git@github.com:elsewhere/project.git")
+        plain = self.root / "comGithub/team/notes"
+        plain.mkdir()
+        target = self.root / "comGithub/elsewhere/project"
+        self.assertIn("without --yes", self.cli("validate", "--fix", code=1).stderr)
+        self.assertTrue(old.exists() and moved.exists())
+        self.assertFalse(target.exists())
+        cfg = self.home / ".claude.json"
+        cfg.write_text(json.dumps({"projects": {str(moved): {"value": 1}}}))
+        json.loads(self.cli("validate", "--fix", "--yes", "--json").stdout)
+        self.assertEqual(self.git(target, "remote", "get-url", "origin"), "git@github.com:elsewhere/project.git")
+        self.assertEqual({p.name for p in old.parent.iterdir()}, {"old", "notes"})
+        self.assertIn(str(moved), json.loads(cfg.read_text())["projects"])
+        self.assertTrue(plain.is_dir())
+        self.assertFalse(requests.exists())
+
+    def test_adopt_requires_an_explicit_checkout_path_and_preserves_its_contents(self):
+        self.cli("config", "init")
+        outside = self.repo("team/external", "git@github.com:team/adopted.git")
+        (outside / "notes").write_text("only copy")
+        self.cli("move", "team/external", "--no-remote-check", code=1)
+        self.assertTrue(outside.exists())
+        self.cli("move", "./team/external", "--dry-run", "--no-remote-check")
+        self.assertTrue(outside.exists())
+        self.cli("move", str(outside), "--no-remote-check")
+        target = self.root / "comGithub/team/adopted"
+        self.assertFalse(outside.exists())
+        self.assertEqual((target / "notes").read_text(), "only copy")
+        self.assertEqual(self.git(target, "remote", "get-url", "origin"), "git@github.com:team/adopted.git")
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.cli("move", "../plain", cwd=target, code=1)
+        self.cli("move", str(plain), code=1)
+        self.assertTrue(plain.exists())
+
+    def test_failed_worktree_repair_restores_the_original_checkout(self):
+        old = self.repo("comGithub/team/old", "git@github.com:team/new.git")
+        new = old.with_name("new")
+        self.git(old, "worktree", "add", "-qb", "topic", str(self.root / "linked"))
+        self.tool("git", f'if [ "$PWD" = "{new}" ] && [ "$1 $2" = "worktree repair" ]; then exit 1; fi\nexec /usr/bin/git "$@"')
+        self.cli("move", "team/old", "--no-remote-check", code=1)
+        self.assertTrue(old.joinpath(".git").is_dir())
+        self.assertFalse(new.exists())
+        self.assertIn(str(old), self.git(self.root / "linked", "worktree", "list"))
+
+    def test_validate_does_not_choose_between_repos_with_the_same_destination(self):
+        self.tool("gh", "exit 0")
+        a = self.repo("comGithub/team/one", "git@github.com:team/dest.git")
+        b = self.repo("comGithub/team/two", "git@github.com:team/dest.git")
+        report = self.cli("validate", "--fix", "--yes", "--json")
+        self.assertIn("multiple", report.stdout.lower())
+        self.assertTrue(a.is_dir() and b.is_dir())
+        self.assertFalse(a.with_name("dest").exists())
+
+    def test_repair_keeps_and_names_both_paths_if_the_original_was_reoccupied(self):
+        old = self.repo("comGithub/team/OLD", "git@github.com:team/new.git")
+        new = old.with_name("new")
+        self.tool("git", f'if [ "$PWD" = "{new}" ] && [ "$1 $2" = "worktree repair" ]; then mkdir "{old}"; exit 1; fi\nexec /usr/bin/git "$@"')
+        result = json.loads(self.cli("validate", "--fix", "--yes", "--json", code=1).stdout)
+        error = next(row["message"] for row in result["checks"] if row["severity"] == "fail")
+        self.assertIn(str(old), error)
+        self.assertIn(str(new), error)
+        self.assertEqual(list(old.iterdir()), [])
+        self.assertTrue(new.joinpath(".git").is_dir())
+
+    def test_validate_relocates_agent_state_and_repairs_worktrees_inside_a_checkout(self):
+        old = self.repo("comGithub/ORG/tool", "git@github.com:org/Tool.git")
+        new = self.root / "comGithub/org/Tool"
+        self.git(old, "worktree", "add", "-qb", "work", str(old / ".worktrees/work"))
+        session = self.home / ".claude.json"
+        session.write_text(json.dumps({"projects": {str(old): {"value": 1}}}))
+        json.loads(self.cli("validate", "--fix", "--agents", "--yes", "--json").stdout)
+        self.assertEqual(json.loads(session.read_text())["projects"], {str(new): {"value": 1}})
+        self.assertEqual(self.git(new / ".worktrees/work", "branch", "--show-current"), "work")
+        self.assertIn(str(new / ".worktrees/work"), self.git(new, "worktree", "list"))
+
+    def test_validate_preserves_occupied_destinations_and_skips_linked_worktrees(self):
+        old = self.repo("comGithub/team/original", "git@github.com:team/target.git")
+        target = old.with_name("target")
+        target.mkdir()
+        (target / "untracked").write_text("keep")
+        linked = old.with_name("work")
+        self.git(old, "worktree", "add", "-qb", "work", str(linked))
+        result = self.cli("validate", "--fix", "--yes", "--json")
+        self.assertIn("already exists", result.stdout)
+        self.assertNotIn(str(linked), result.stdout)
+        self.assertTrue(old.joinpath(".git").is_dir())
+        self.assertEqual((target / "untracked").read_text(), "keep")
+        (target / "untracked").unlink()
+        target.rmdir()
+        target.symlink_to(old.parent / "missing", target_is_directory=True)
+        self.cli("move", "team/original", "--no-remote-check", code=1)
+        self.assertTrue(target.is_symlink() and old.exists())
+
+    def test_validate_rejects_git_metadata_and_nested_or_symlink_destinations(self):
+        old = self.repo("comGithub/team/old", "git@github.com:.git/bad.git")
+        forge = self.root / "comGithub"
+        self.cli("validate", "--fix", "--yes", "--json")
+        self.assertFalse((forge / ".git").exists())
+        self.assertTrue(old.is_dir())
+        other = self.root / "outside"
+        other.mkdir()
+        (forge / "alias").symlink_to(other, target_is_directory=True)
+        self.git(old, "remote", "set-url", "origin", "git@github.com:alias/dest.git")
+        self.assertIn("symbolic link", self.cli("validate", "--fix", "--yes").stdout)
+        self.assertFalse((other / "dest").exists())
+
+    def test_adopting_across_filesystems_leaves_the_checkout_at_its_original_path(self):
+        second = next((p for p in (Path("/dev/shm"), Path.cwd()) if p.is_dir()
+                       and os.access(p, os.W_OK) and p.stat().st_dev != self.root.stat().st_dev), None)
+        if second is None:
+            self.skipTest("a second writable filesystem is required")
+        self.cli("config", "init")
+        with tempfile.TemporaryDirectory(dir=second) as scratch:
+            outside = self.repo(Path(scratch) / "external", "git@github.com:team/imported.git")
+            target = self.root / "comGithub/team/imported"
+            err = self.cli("move", str(outside), "--no-remote-check", code=1).stderr
+            self.assertIn(str(outside), err)
+            self.assertIn(str(target), err)
+            self.assertTrue((outside / ".git").is_dir())
+            self.assertFalse(target.exists())
 
     def test_follow_forge_rename_from_inside_repo(self):
         self.cli("config", "init")

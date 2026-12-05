@@ -198,6 +198,7 @@ The targeted counterpart to `cleanup`: same safety gates, no staleness requireme
 ```bash
 forgemap move                         # the repo you are in → where its origin points
 forgemap move TitusKirch/mc-network   # a named repo (slug or fuzzy query)
+forgemap move ../existing-clone       # adopt a checkout into the configured layout
 forgemap move --all --dry-run         # every repo whose folder disagrees with its origin
 forgemap move --all --yes             # …and move them, without the prompt
 forgemap move foo/bar --agents        # carry Claude Code and Codex sessions along
@@ -218,6 +219,8 @@ The message history inside transcripts is left as written. These are the tools' 
 ```bash
 forgemap validate                    # pretty checklist with ✓ / ! / ✗ per check
 forgemap validate --json | jq        # machine-readable for pre-commit hooks
+forgemap validate --fix              # confirm local origin-to-layout moves
+forgemap validate --fix --agents --yes  # carry sessions and skip the prompt
 ```
 
 Validates the schema, required CLI tools (`git` always, `gh` when a `type: 'github'` forge is configured, `glab` when a `type: 'gitlab'` one is), each CLI's auth status, that the configured root exists, and that no directory under a forge dir is sitting there without a git repo in it.

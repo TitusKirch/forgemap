@@ -388,7 +388,7 @@ fn rollout_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     }
     Ok(())
 }
-pub fn migrate(from: &Path, to: &Path, dry: bool) -> Result<()> {
+pub fn migrate(from: &Path, to: &Path, dry: bool, out: &mut impl Write) -> Result<()> {
     let m = Migration {
         from: from.to_str().context("Agent path must be UTF-8")?,
         to: to.to_str().context("Agent path must be UTF-8")?,
@@ -407,14 +407,14 @@ pub fn migrate(from: &Path, to: &Path, dry: bool) -> Result<()> {
         }
         if !changes.is_empty() {
             any = true;
-            println!("  {tool}");
+            writeln!(out, "  {tool}")?;
             for c in changes {
-                println!("    {c}");
+                writeln!(out, "    {c}")?;
             }
         }
     }
     if !any {
-        println!("  no agent state recorded for this path");
+        writeln!(out, "  no agent state recorded for this path")?;
     }
     Ok(())
 }
