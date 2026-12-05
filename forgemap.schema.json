@@ -56,6 +56,12 @@
       "properties": {
         "type": { "enum": ["github", "gitlab", "git", "gitea", "codeberg"] },
         "host": { "type": "string" },
+        "webBase": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "HTTPS base URL for opening a plain Git forge in a browser."
+        },
         "aliases": {
           "type": "array",
           "items": {

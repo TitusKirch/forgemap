@@ -11,6 +11,7 @@ mod inspect;
 mod install;
 use forgemap::layout;
 mod moves;
+mod open;
 mod profile;
 mod release;
 mod self_update;
@@ -54,29 +55,7 @@ fn run() -> Result<()> {
             layout::write_path(&layout::pick(&rows)?.path)
         }
         "worktree" => worktrees::run(&profile::load(a)?, a),
-        "open" => {
-            let r = layout::locate(&profile::load(a)?, strarg(a, "slug").unwrap(), true)?;
-            let (cmd, path) = if let Ok(distro) = std::env::var("WSL_DISTRO_NAME") {
-                (
-                    "explorer.exe",
-                    format!(
-                        r"\\wsl$\{distro}{}",
-                        r.path.display().to_string().replace('/', r"\")
-                    ),
-                )
-            } else {
-                (
-                    if cfg!(target_os = "macos") {
-                        "open"
-                    } else {
-                        "xdg-open"
-                    },
-                    r.path.display().to_string(),
-                )
-            };
-            std::process::Command::new(cmd).arg(path).spawn()?;
-            Ok(())
-        }
+        "open" => open::run(&profile::load(a)?, a),
         "completion" | "shell-init" => shell::run(cmd, a),
         "self-update" => std::process::exit(self_update::run(a)?),
         "list" if flag(a, "worktrees") => worktrees::collection(&profile::load(a)?, a, "list"),

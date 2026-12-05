@@ -131,19 +131,23 @@ fn context(ctx: &Loaded) -> Result<Repo> {
         .context("Run this command inside a configured repository's checkout")?;
     let trees = records(&cwd.join(to_root))?;
     let main = &trees.first().context("No main checkout")?.path;
-    let repos = layout::scan(ctx)?.repos;
-    let known = |path: &Path| {
-        repos
-            .iter()
-            .find(|r| r.path.canonicalize().is_ok_and(|p| p == path))
-    };
-    let parent = known(main)
-        .or_else(|| trees.iter().find_map(|t| known(&t.path)))
-        .context("The repository is outside the configured layout")?;
+    let parent =
+        layout_parent(ctx, &trees)?.context("The repository is outside the configured layout")?;
     Ok(Repo {
         path: main.clone(),
-        ..parent.clone()
+        ..parent
     })
+}
+
+/// Match registered checkout paths to a configured forge, preferring the main checkout.
+pub fn layout_parent(ctx: &Loaded, trees: &[Checkout]) -> Result<Option<Repo>> {
+    let repos = layout::scan(ctx)?.repos;
+    Ok(trees.iter().find_map(|tree| {
+        repos
+            .iter()
+            .find(|r| r.path.canonicalize().is_ok_and(|p| p == tree.path))
+            .cloned()
+    }))
 }
 
 fn select<'a>(

@@ -681,23 +681,6 @@ pub fn validate(ctx: &Loaded, repos: &[layout::Repo]) -> Vec<String> {
     warnings
 }
 
-fn current_checkout() -> Result<PathBuf> {
-    let mut path = env::current_dir()?;
-    let ascent = git::git(&path, &["rev-parse", "--show-cdup"])?;
-    // Git may step over a broken .git directory on its way to a valid parent.
-    // Bind to the first marker within its discovery range, including gitfiles.
-    for _ in Path::new(&ascent).components() {
-        match path.join(".git").symlink_metadata() {
-            Ok(_) => break,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                path.pop();
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(path)
-}
-
 pub fn run(ctx: &Loaded, args: &ArgMatches) -> Result<()> {
     let (sub, a) = args.subcommand().unwrap();
     if sub == "apply" {
@@ -709,7 +692,7 @@ pub fn run(ctx: &Loaded, args: &ArgMatches) -> Result<()> {
     let path = if let Some(s) = strarg(a, "slug") {
         layout::locate(ctx, s, true)?.path
     } else {
-        current_checkout()?
+        git::current_checkout()?
     };
     match sub {
         "set" => {

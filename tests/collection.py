@@ -629,6 +629,69 @@ Get-Content -LiteralPath $PROFILE
         pretty = self.cli("validate", code=1)
         self.assertIn("unknown type", pretty.stdout + pretty.stderr)
 
+    def test_open_prints_repository_web_url(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({"defaultForge": "lab", "forges": {
+            "lab": {"type": "gitlab", "host": "git.example:8443", "dir": "lab"},
+            "plain": {"type": "git", "host": "git.internal", "dir": "plain",
+                      "webBase": "https://web.example:9443/projects/"},
+            "local": {"type": "git", "host": "private.example", "dir": "local"}
+        }}))
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        self.tool("xdg-open", 'touch "$HOME/opened"')
+        self.assertEqual(self.cli("open", "--print", "ssh://dev@git.example:2222/g/sub/r.git").stdout,
+                         "https://git.example:8443/g/sub/r\n")
+        self.assertEqual(self.cli("open", "--web", "--print", "plain:g/sub/r").stdout,
+                         "https://web.example:9443/projects/g/sub/r\n")
+        self.assertIn("webBase", self.cli("open", "--web", "local:g/r", code=1).stderr)
+        self.assertFalse((self.home / "opened").exists())
+        for opener in ["xdg-open", "open"]:
+            self.tool(opener, 'echo "$1" > "$HOME/opened"')
+        self.cli("open", "--web", "plain:g/sub/r")
+        self.assertEqual((self.home / "opened").read_text(), "https://web.example:9443/projects/g/sub/r\n")
+
+    def test_open_keeps_credentials_out_of_urls_and_errors(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        self.assertEqual(self.cli("open", "--print", "https://user:fixture-password@github.com/org/repo.git").stdout,
+                         "https://github.com/org/repo\n")
+        for base in ["http://browse.example", "https://user:fixture-password@browse.example",
+                     "https://browse.example/view?token=fixture-password", "https://browse.example/#fragment"]:
+            config.write_text(json.dumps({"forges": {"plain": {
+                "type": "git", "host": "git.example", "dir": "plain", "webBase": base}}}))
+            out = self.cli("open", "--print", "plain:org/repo", code=1)
+            self.assertEqual(out.stdout, "")
+            self.assertNotIn("fixture-password", out.stderr)
+            invalid = self.cli("config", "show", code=1)
+            self.assertIn("webBase", invalid.stderr)
+            self.assertNotIn("fixture-password", invalid.stderr)
+
+    def test_open_resolves_enclosing_checkout_and_worktree(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text(json.dumps({"forges": {
+            "one": {"type": "git", "host": "git.example", "dir": "one",
+                    "webBase": "https://one.example/code"},
+            "two": {"type": "git", "host": "git.example", "dir": "two",
+                    "webBase": "https://two.example/code"}
+        }}))
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        checkout = self.repo("two/old/location", "ssh://dev@git.example:2222/org/new.git")
+        linked = self.root / "outside" / "worktree"
+        self.git(checkout, "worktree", "add", "-qb", "feature", str(linked))
+        nested = linked / "subdirectory"
+        nested.mkdir()
+        self.assertEqual(self.cli("open", "--print", cwd=nested).stdout, "https://two.example/code/org/new\n")
+        self.tool("explorer.exe", 'printf "%s\\n" "$1" > "$HOME/opened"')
+        self.env["WSL_DISTRO_NAME"] = "Example"
+        self.cli("open", "--web", cwd=nested)
+        self.assertEqual((self.home / "opened").read_text(), "https://two.example/code/org/new\n")
+        self.cli("open", cwd=nested)
+        self.assertEqual((self.home / "opened").read_text().strip(),
+                         r"\\wsl$\Example" + str(linked).replace("/", "\\"))
+        self.git(checkout, "remote", "set-url", "origin", "https://unknown.example/team/demo.git")
+        self.assertIn("No forge configured", self.cli("open", "--print", cwd=linked, code=1).stderr)
+
     def test_navigation_and_cache_invalidation(self):
         path = self.repo("comGithub/team/tool")
         self.assertEqual(self.cli("pick", "tool").stdout.strip(), str(path))

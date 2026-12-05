@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
@@ -28,6 +28,23 @@ pub fn parallel<T: Sync, U: Send>(
             .flat_map(|job| job.join().expect("repository worker panicked"))
             .collect()
     })
+}
+
+pub fn current_checkout() -> Result<PathBuf> {
+    let mut path = std::env::current_dir()?;
+    let ascent = git(&path, &["rev-parse", "--show-cdup"])?;
+    // Git may step over a broken .git directory on its way to a valid parent.
+    // Bind to the first marker within its discovery range, including gitfiles.
+    for _ in Path::new(&ascent).components() {
+        match path.join(".git").symlink_metadata() {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                path.pop();
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(path)
 }
 
 /// Limit repository discovery to the selected checkout while retaining Git's ownership checks.

@@ -40,9 +40,25 @@ pub struct Forge {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
     pub dir: String,
+    #[serde(rename = "webBase", skip_serializing_if = "Option::is_none")]
+    pub web_base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protocol: Option<String>,
 }
+pub fn parse_web_base(value: &str) -> Result<url::Url> {
+    let url = url::Url::parse(value).context("Invalid HTTPS endpoint")?;
+    ensure!(
+        url.scheme() == "https"
+            && url.has_host()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "Expected an HTTPS web endpoint without credentials, query, or fragment"
+    );
+    Ok(url)
+}
+
 impl Forge {
     pub fn profile_names(&self) -> impl Iterator<Item = &String> {
         self.profile.iter().chain(
@@ -89,9 +105,12 @@ impl Default for Config {
     }
 }
 impl Config {
-    fn check_ssh_aliases(&self) -> Result<()> {
+    fn validate_forges(&self) -> Result<()> {
         let mut aliases = BTreeMap::new();
         for (key, forge) in &self.forges {
+            if let Some(base) = &forge.web_base {
+                parse_web_base(base).with_context(|| format!("Invalid webBase on forge {key}"))?;
+            }
             for alias in &forge.aliases {
                 ensure!(
                     !alias.is_empty()
@@ -225,7 +244,7 @@ impl Loaded {
                 cfg.forges = Config::default().forges;
             }
         }
-        cfg.check_ssh_aliases()?;
+        cfg.validate_forges()?;
         Ok(Self {
             cfg,
             file,
@@ -442,7 +461,7 @@ pub fn edit(action: &str, a: &ArgMatches) -> Result<()> {
         }
         _ => unreachable!(),
     }
-    serde_json::from_value::<Config>(after.clone())?.check_ssh_aliases()?;
+    serde_json::from_value::<Config>(after.clone())?.validate_forges()?;
     if tty
         && !flag(a, "yes")
         && !dialoguer::Confirm::new()
@@ -485,7 +504,7 @@ pub fn save_derived(cfg: &Config, dir: &Path, force: bool, augment: bool) -> Res
                     }
                 }
             }
-            Config::deserialize(&after)?.check_ssh_aliases()?;
+            Config::deserialize(&after)?.validate_forges()?;
             return write_changes(&p, &text, &before, &after);
         }
         ensure!(
@@ -494,7 +513,7 @@ pub fn save_derived(cfg: &Config, dir: &Path, force: bool, augment: bool) -> Res
             p.display()
         );
     }
-    cfg.check_ssh_aliases()?;
+    cfg.validate_forges()?;
     write_new(cfg, &target, force)
 }
 fn write_new(cfg: &Config, target: &Path, force: bool) -> Result<()> {

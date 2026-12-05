@@ -131,11 +131,14 @@ forgemap pick                       # interactive picker
 forgemap pick kirch                 # picker pre-filtered by fuzzy query
 ```
 
-### Open the folder in the OS file manager
+### Open a repository folder or web page
 
 ```bash
 forgemap open kirchDev/laravel-pbac      # exact slug
 forgemap open laravel                    # fuzzy single match → same folder
+forgemap open                            # current checkout, including a linked worktree
+forgemap open --web                      # open the current repository’s forge page
+forgemap open --print gitlab:org/app      # print the URL, even before cloning
 ```
 
 - **WSL** → launches `explorer.exe` against `\\wsl$\<distro>\…`, Explorer opens the folder

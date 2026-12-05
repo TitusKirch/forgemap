@@ -313,8 +313,10 @@ fn path() -> Command {
 }
 
 fn open() -> Command {
-    Command::new("open").about("Open a repo in the OS file manager (Explorer on WSL, Finder on macOS, xdg-open elsewhere)")
-.arg(Arg::new("slug").help("owner/repo, forge:owner/repo, full URL, or a fuzzy query matched against cloned repos").required(true))
+    Command::new("open").about("Open a repository folder or its forge web page")
+.arg(Arg::new("slug").help("owner/repo, forge:owner/repo, full URL, or a fuzzy query matched against cloned repos (default: current checkout)"))
+.arg(flag("web", "Open the repository web page in the browser"))
+.arg(flag("print", "Print the repository web URL"))
 .arg(option("config","Path to the forgemap config (overrides walk-up discovery)").value_parser(value_parser!(PathBuf)))
 }
 
