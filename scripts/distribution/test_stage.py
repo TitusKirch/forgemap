@@ -1,4 +1,5 @@
 """Exercise a signed release with generated keys and disposable payloads."""
+import base64
 import functools
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -31,14 +32,7 @@ class SignedStage(unittest.TestCase):
         self.script = self.root / "scripts/distribution/stage.py"
         self.script.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/distribution/stage.py", self.script)
-        self.key = self.root / "test.key"
-        subprocess.run(["minisign", "-G", "-W", "-p", self.root / "minisign.pub", "-s", self.key],
-                       stdout=subprocess.DEVNULL, check=True)
-        pubkey = (self.root / "minisign.pub").read_text().splitlines()[1]
-        for name in ("Cargo.toml", "install.sh"):
-            path = self.root / name
-            current = (ROOT / "minisign.pub").read_text().splitlines()[1]
-            path.write_text(path.read_text().replace(current, pubkey))
+        self.key = self.new_key("test.key")
         # Model a release-please checkout in scratch. The host fixture binary was built from this crate.
         self.version = tomllib.loads((self.root / "Cargo.toml").read_text())["package"]["version"]
         self.write_release_metadata(self.version, self.version)
@@ -61,6 +55,35 @@ class SignedStage(unittest.TestCase):
         (self.stage / f"forgemap-{self.version}.crate").write_bytes(b"synthetic crate")
         self.run_stage("prepare")
         self.run_stage("sign", self.key)
+
+    def new_key(self, name, password=None):
+        """Make the release key pair: unencrypted, or sealed with the given password lines."""
+        pub = self.root / "minisign.pub"
+        current = (pub if pub.exists() else ROOT / "minisign.pub").read_text().splitlines()[1]
+        key = self.root / name
+        command = ["minisign", "-G", "-f", "-p", pub, "-s", key] + ([] if password else ["-W"])
+        subprocess.run(command, input=password or "", text=True, capture_output=True, check=True)
+        fresh = pub.read_text().splitlines()[1]
+        for copy in ("Cargo.toml", "install.sh"):
+            path = self.root / copy
+            path.write_text(path.read_text().replace(current, fresh))
+        return key
+
+    def test_sign_takes_only_an_unencrypted_key(self):
+        # The workflow writes the secret store's value plus a newline, so a value pasted with its
+        # own trailing newline (or CRLF) yields one more line; minisign itself accepts that.
+        stored = self.root / "stored.key"
+        stored.write_bytes(self.key.read_bytes().replace(b"\n", b"\r\n") + b"\n")
+        self.run_stage("sign", stored)
+        self.run_stage("verify")
+        single = self.root / "single.key"
+        single.write_text(self.key.read_text().splitlines()[1] + "\n")
+        self.assertIn("unattended", self.run_stage("sign", single, ok=False).stderr)
+        # rsign generate -W seals the key with an EMPTY password (KDF "Sc"), as does minisign -G
+        # given empty lines; the unattended signer refuses it before minisign runs.
+        sealed = self.new_key("sealed.key", "\n\n")
+        self.assertEqual(base64.b64decode(sealed.read_text().splitlines()[1])[2:4], b"Sc")
+        self.assertIn("unattended", self.run_stage("sign", sealed, ok=False).stderr)
 
     def write_release_metadata(self, npm, manifest):
         path = self.root / "package.json"

@@ -142,8 +142,10 @@ def main():
     elif args.action == "sign":
         if not args.secret_key:
             parser.error("sign requires a secret key file")
-        key_lines = args.secret_key.read_bytes().splitlines()
-        if len(key_lines) != 2 or base64.b64decode(key_lines[1], validate=True)[:4] != b"Ed\0\0":
+        # The key arrives through a secret store: tolerate a trailing newline and CRLF, as
+        # minisign does. Bytes 2-3 name the KDF, which must be none (rsign -W writes scrypt).
+        key_lines = args.secret_key.read_bytes().strip().splitlines()
+        if len(key_lines) != 2 or base64.b64decode(key_lines[1].strip(), validate=True)[:4] != b"Ed\0\0":
             raise ValueError("use a dedicated unattended minisign key generated with minisign -G -W")
         (args.stage / "SHA256SUMS").write_text(sums(args.stage, version))
         for name in [*payloads(version), "SHA256SUMS"]:
