@@ -231,7 +231,9 @@ fn gitlab(forge: &Forge, repo: &layout::Repo, a: &ArgMatches) -> Result<()> {
 
 pub fn run(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     let input = strarg(a, "slug").unwrap();
-    let repo = layout::parse(input)?.resolve(ctx)?;
+    let repo = layout::parse(input)?
+        .resolve(ctx)?
+        .with_local_spelling(ctx)?;
     let forge = &ctx.cfg.forges[&repo.forge];
     match fs::symlink_metadata(&repo.path) {
         Ok(_) => bail!("Local target already exists: {}", repo.path.display()),

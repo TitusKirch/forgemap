@@ -403,7 +403,9 @@ fn confirm(a: &ArgMatches, prompt: &str) -> Result<bool> {
     Ok(answer.trim() == "yes")
 }
 pub fn delete(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
-    let r = layout::parse(strarg(a, "slug").unwrap())?.resolve(ctx)?;
+    let r = layout::parse(strarg(a, "slug").unwrap())?
+        .resolve(ctx)?
+        .with_local_spelling(ctx)?;
     ensure!(
         r.path.join(".git").exists(),
         "No local repo at {}",

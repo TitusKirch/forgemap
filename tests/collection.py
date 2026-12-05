@@ -1066,6 +1066,46 @@ esac
             f"github.com|repo clone team/demo {target}",
         ])
 
+    def test_create_gitlab_clones_canonical_identity_and_recovers_existing_checkout(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "forges": {"lab": {"type": "gitlab", "dir": "lab", "host": "git.example"}},
+        }))
+        self.tool("glab", """
+echo "$*" >> "$HOME/calls"
+case "$*" in
+    *"namespaces/team%2Fapps"*) echo '{"id":7,"full_path":"Team/Apps"}';;
+    *"--method POST"*) echo '{"id":42}';;
+    "repo clone "*) git init -q "$4" && git -C "$4" remote add origin "https://git.example/Team/Apps/New.git";;
+    *) exit 99;;
+esac
+""")
+        target = self.root / "lab/team/apps/new"
+        self.assertEqual(self.cli("create", "lab:team/apps/new").stdout, f"{target}\n")
+        calls = (self.home / "calls").read_bytes()
+        self.assertEqual(self.cli("clone", "lab:team/apps/new").stdout, f"{target}\n")
+        self.assertEqual(self.cli("clone", "lab:Team/Apps/New").stdout, f"{target}\n")
+        self.assertEqual(self.cli("path", "--cloned", "lab:Team/Apps/New").stdout, f"{target}\n")
+        self.assertEqual(self.cli("path", "lab:TEAM/APPS/NEW").stdout, f"{target}\n")
+        self.assertIn("already exists", self.cli("create", "lab:TEAM/APPS/NEW", code=1).stderr)
+        self.assertEqual((self.home / "calls").read_bytes(), calls)
+
+    def test_existing_checkout_spelling_respects_the_forge(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "defaultForge": "hub",
+            "forges": {
+                "hub": {"type": "github", "dir": "hub", "host": "hub.example"},
+                "plain": {"type": "git", "dir": "plain", "host": "plain.example"},
+            },
+        }))
+        first = self.repo("hub/TEAM/Demo")
+        self.repo("plain/team/demo")
+        self.assertEqual(self.cli("path", "--cloned", "team/demo").stdout, f"{first}\n")
+        self.cli("path", "--cloned", "plain:TEAM/Demo", code=1)
+        if not (self.root / "hub/team/demo").exists():
+            second = self.repo("hub/team/demo")
+            self.assertEqual(self.cli("path", "--cloned", "hub:team/demo").stdout, f"{second}\n")
+            self.assertIn("Multiple checkouts", self.cli("clone", "hub:Team/Demo", code=1).stderr)
+
     def test_create_checks_target_and_reports_recovery_after_clone_failure(self):
         (self.root / "forgemap.config.json").write_text("{}")
         self.tool("gh", """
@@ -1597,7 +1637,7 @@ fi""")
         self.assertFalse((self.root / "cloned").exists())
         self.cli("clone", "--all", "--yes")
         self.assertEqual((self.root / "cloned").read_text().splitlines(), [
-            str(self.root / "second/Team/API"), str(self.root / "lab/Team/API"),
+            str(self.root / "second/Team/API"),
         ])
 
     def test_discovery_refuses_nested_destinations_and_continues(self):

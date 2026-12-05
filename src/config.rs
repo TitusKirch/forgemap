@@ -60,6 +60,9 @@ pub fn parse_web_base(value: &str) -> Result<url::Url> {
 }
 
 impl Forge {
+    pub fn case_insensitive_slugs(&self) -> bool {
+        matches!(self.kind.as_str(), "github" | "gitlab")
+    }
     pub fn profile_names(&self) -> impl Iterator<Item = &String> {
         self.profile.iter().chain(
             self.namespaces

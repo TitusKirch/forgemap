@@ -41,11 +41,47 @@ impl Repo {
         format!("{}/{}", self.owner, self.name)
     }
     pub fn identity(&self, ctx: &Loaded) -> (String, String) {
-        let mut slug = self.slug();
-        if ctx.cfg.forges[&self.forge].kind == "github" {
+        (self.forge.clone(), self.identity_slug(ctx, self.slug()))
+    }
+    fn identity_slug(&self, ctx: &Loaded, mut slug: String) -> String {
+        if ctx.cfg.forges[&self.forge].case_insensitive_slugs() {
             slug.make_ascii_lowercase();
         }
-        (self.forge.clone(), slug)
+        slug
+    }
+    fn find_in(&self, ctx: &Loaded, repos: &[Repo]) -> Result<Option<Self>> {
+        if let Some(exact) = repos
+            .iter()
+            .find(|r| r.forge == self.forge && r.path == self.path)
+        {
+            return Ok(Some(exact.clone()));
+        }
+        let key = self.identity(ctx);
+        let mut candidates = repos
+            .iter()
+            .filter(|r| r.forge == self.forge && r.identity(ctx) == key);
+        let found = candidates.next();
+        ensure!(
+            candidates.next().is_none(),
+            "Multiple checkouts match {}",
+            self.qualified()
+        );
+        Ok(found.cloned())
+    }
+    pub fn with_local_spelling(self, ctx: &Loaded) -> Result<Self> {
+        let forge = &ctx.cfg.forges[&self.forge];
+        if !forge.case_insensitive_slugs() {
+            return Ok(self);
+        }
+        let mut layout = Layout::default();
+        let base = ctx.root()?.join(&forge.dir);
+        walk(
+            &mut layout,
+            &self.forge,
+            &base,
+            Some(self.path.strip_prefix(&base)?),
+        );
+        Ok(self.find_in(ctx, &layout.repos)?.unwrap_or(self))
     }
     pub fn qualified(&self) -> String {
         format!("{}:{}", self.forge, self.slug())
@@ -56,7 +92,13 @@ pub struct Layout {
     pub repos: Vec<Repo>,
     pub hints: Vec<(PathBuf, String)>,
 }
-fn inspect(out: &mut Layout, alias: &str, base: &Path, rel: &Path) -> Option<Vec<PathBuf>> {
+fn inspect(
+    out: &mut Layout,
+    alias: &str,
+    base: &Path,
+    rel: &Path,
+    target: Option<&Path>,
+) -> Option<Vec<PathBuf>> {
     let depth = rel.components().count();
     let path = base.join(rel);
     if depth > MAX_DEPTH {
@@ -89,6 +131,11 @@ fn inspect(out: &mut Layout, alias: &str, base: &Path, rel: &Path) -> Option<Vec
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.file_name())
         .collect::<Vec<_>>();
+    // A targeted lookup follows only possible spellings of the requested slug.
+    if let Some(target) = target {
+        let next = target.iter().nth(depth);
+        dirs.retain(|name| next.is_some_and(|part| part.eq_ignore_ascii_case(name)));
+    }
     // JavaScript's Array.sort compares UTF-16 code units, including case and punctuation.
     dirs.sort_by(|a, b| {
         a.to_string_lossy()
@@ -117,7 +164,7 @@ enum Visit {
     Open(usize),
 }
 
-fn walk(out: &mut Layout, alias: &str, base: &Path) {
+fn walk(out: &mut Layout, alias: &str, base: &Path, target: Option<&Path>) {
     let mut branches = Vec::<Branch>::new();
     let mut queue = VecDeque::from([Visit::Read(PathBuf::new(), None)]);
     while let Some(visit) = queue.pop_front() {
@@ -134,7 +181,7 @@ fn walk(out: &mut Layout, alias: &str, base: &Path) {
                 branch.parent
             }
             Visit::Read(rel, parent) => {
-                if let Some(children) = inspect(out, alias, base, &rel) {
+                if let Some(children) = inspect(out, alias, base, &rel, target) {
                     queue.push_back(Visit::Open(branches.len()));
                     branches.push(Branch {
                         parent,
@@ -190,7 +237,7 @@ pub fn scan(ctx: &Loaded) -> Result<Layout> {
     let mut out = Layout::default();
     for (alias, f) in &ctx.cfg.forges {
         let first_hint = out.hints.len();
-        walk(&mut out, alias, &ctx.root()?.join(&f.dir));
+        walk(&mut out, alias, &ctx.root()?.join(&f.dir), None);
         // Validate previews the first few diagnostics in directory order.
         out.hints[first_hint..].sort_by(|a, b| a.0.cmp(&b.0));
     }
@@ -604,13 +651,13 @@ pub fn locate(ctx: &Loaded, q: &str, cloned: bool) -> Result<Repo> {
         let slug = parse(q)?;
         let result = slug.resolve(ctx);
         if !cloned {
-            return result;
+            return result?.with_local_spelling(ctx);
         }
         let repos = scan(ctx)?.repos;
         if let Ok(expected) = &result
-            && let Some(repo) = repos.iter().find(|r| r.path == expected.path)
+            && let Some(repo) = expected.find_in(ctx, &repos)?
         {
-            return Ok(repo.clone());
+            return Ok(repo);
         }
         let (alias, owner, name) = if slug.alias.is_some() || slug.host.is_some() {
             let repo = result?;
@@ -618,13 +665,13 @@ pub fn locate(ctx: &Loaded, q: &str, cloned: bool) -> Result<Repo> {
         } else {
             (None, slug.owner, slug.name)
         };
+        let requested = format!("{owner}/{name}");
         return pick(
             &repos
                 .into_iter()
                 .filter(|r| {
                     alias.as_ref().is_none_or(|a| *a == r.forge)
-                        && r.owner == owner
-                        && r.name == name
+                        && r.identity_slug(ctx, r.slug()) == r.identity_slug(ctx, requested.clone())
                 })
                 .collect::<Vec<_>>(),
         );

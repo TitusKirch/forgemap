@@ -287,6 +287,12 @@ pub enum CloneMode {
 pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, mode: CloneMode) -> Result<()> {
     let parsed = layout::parse(s)?;
     let r = parsed.resolve(ctx)?;
+    let r = if mode == CloneMode::Discovery {
+        // Discovery already compared the candidate identities with the scanned layout.
+        r
+    } else {
+        r.with_local_spelling(ctx)?
+    };
     let f = &ctx.cfg.forges[&r.forge];
     let ssh_alias = parsed
         .ssh_alias(f)
