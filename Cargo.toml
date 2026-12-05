@@ -44,7 +44,7 @@ disabled-strategies = ["quick-install"]
 
 [package.metadata.binstall.signing]
 algorithm = "minisign"
-pubkey = "PLACEHOLDER_FORGEMAP_MINISIGN_PUBLIC_KEY"
+pubkey = "RWRMjvTj3cu1Frih5D4u4rY328gfVMxtlmRGNa+4onyKK2RpDAekUNp3"
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false }

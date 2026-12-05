@@ -1,7 +1,7 @@
 #!/bin/sh
 # Download this entire file from a trusted source revision before running it.
 set -eu
-PUBKEY='PLACEHOLDER_FORGEMAP_MINISIGN_PUBLIC_KEY'
+PUBKEY='RWRMjvTj3cu1Frih5D4u4rY328gfVMxtlmRGNa+4onyKK2RpDAekUNp3'
 repo=https://github.com/kirchDev/forgemap
 die() { printf '%s\n' "$*" >&2; exit 1; }
 fetch() {
