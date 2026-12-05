@@ -88,7 +88,8 @@ def create(base):
             git(path, "stash", "push", "-qu")
         rows.append([alias, slug])
     (root / "lab/group/plain-directory").mkdir()
-    (root / "comGithub/tools/old-name/nested/.git").mkdir(parents=True)
+    # Exercise the scan boundary separately from the checkout used for the move rehearsal.
+    (root / "comGithub/tools/dirty/nested/.git").mkdir(parents=True)
     old = str(root / "comGithub/tools/old-name")
     claude = home / ".claude/projects" / re.sub("[^a-zA-Z0-9]", "-", old)
     claude.mkdir(parents=True)
