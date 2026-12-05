@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::ArgMatches;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs,
     path::Path,
     process::{Command, Output, Stdio},
@@ -29,12 +30,29 @@ pub fn parallel<T: Sync, U: Send>(
     })
 }
 
+/// Bind operations on a selected checkout to its own Git directory or linked-worktree file.
+pub fn checkout_command(path: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(path)
+        .env("GIT_DIR", ".git")
+        .env("GIT_WORK_TREE", ".")
+        .env_remove("GIT_COMMON_DIR");
+    command
+}
+
+pub fn checkout_git(path: &Path, args: &[&str]) -> Result<String> {
+    git_output(checkout_command(path), path, args)
+}
+
 pub fn git(p: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        .current_dir(p)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(args)
-        .output()?;
+    let mut command = Command::new("git");
+    command.current_dir(p);
+    git_output(command, p, args)
+}
+
+fn git_output(mut command: Command, p: &Path, args: &[&str]) -> Result<String> {
+    let out = command.env("GIT_OPTIONAL_LOCKS", "0").args(args).output()?;
     ensure!(
         out.status.success(),
         "git {} failed in {}",
@@ -296,21 +314,23 @@ pub fn clone_repos(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     Ok(())
 }
 fn dirty(path: &Path) -> Result<bool> {
-    Ok(!git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty())
+    Ok(!checkout_git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty())
 }
 
 pub fn status(r: &Repo) -> Result<Value> {
     let p = &r.path;
-    let branch = git(p, &["branch", "--show-current"])?;
+    let branch = checkout_git(p, &["branch", "--show-current"])?;
     let dirty = dirty(p)?;
-    let stashes = git(p, &["stash", "list", "--format=%gd"])?.lines().count();
-    let counts =
-        git(p, &["rev-list", "--left-right", "--count", "@{u}...HEAD"]).unwrap_or_default();
+    let stashes = checkout_git(p, &["stash", "list", "--format=%gd"])?
+        .lines()
+        .count();
+    let counts = checkout_git(p, &["rev-list", "--left-right", "--count", "@{u}...HEAD"])
+        .unwrap_or_default();
     let nums: Vec<u64> = counts
         .split_whitespace()
         .filter_map(|s| s.parse().ok())
         .collect();
-    let last = git(p, &["log", "-1", "--format=%h|%cr"])
+    let last = checkout_git(p, &["log", "-1", "--format=%h|%cr"])
         .ok()
         .and_then(|v| {
             v.split_once('|')
@@ -393,8 +413,7 @@ pub fn statuses(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
     ensure!(!flag(a, "strict") || !has_dirty, "Dirty repositories found");
     Ok(())
 }
-fn sync_repo(repo: &Repo, pull: bool, dry_run: bool) -> Result<()> {
-    let slug = repo.slug();
+fn sync_repo(repo: &Repo, slug: &str, pull: bool, dry_run: bool) -> Result<()> {
     if pull && dirty(&repo.path)? {
         if dry_run {
             println!("Would skip {slug} (dirty)");
@@ -410,13 +429,15 @@ fn sync_repo(repo: &Repo, pull: bool, dry_run: bool) -> Result<()> {
         &["fetch", "--all", "--prune"]
     };
     if dry_run {
+        if !pull {
+            checkout_git(&repo.path, &["rev-parse", "--git-dir"])?;
+        }
         println!("Would {} {slug}", args[0]);
         return Ok(());
     }
 
     let result = network(
-        Command::new("git")
-            .current_dir(&repo.path)
+        checkout_command(&repo.path)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=5")
             .args(args),
@@ -441,7 +462,13 @@ pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
             .max(1)
     };
     let workers = workers.min(repos.len());
-    let queue = std::sync::Mutex::new(repos.into_iter());
+    let mut slug_counts = HashMap::new();
+    for repo in &repos {
+        *slug_counts
+            .entry((&repo.owner, &repo.name))
+            .or_insert(0usize) += 1;
+    }
+    let queue = std::sync::Mutex::new(repos.iter());
     let errors = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -450,7 +477,12 @@ pub fn sync(ctx: &Loaded, a: &ArgMatches) -> Result<()> {
                     let Some(r) = queue.lock().unwrap().next() else {
                         break;
                     };
-                    if let Err(error) = sync_repo(&r, pull, dry_run) {
+                    let slug = if slug_counts[&(&r.owner, &r.name)] > 1 {
+                        r.qualified()
+                    } else {
+                        r.slug()
+                    };
+                    if let Err(error) = sync_repo(r, &slug, pull, dry_run) {
                         errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         eprintln!("{error}");
                     }

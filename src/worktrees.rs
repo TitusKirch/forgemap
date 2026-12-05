@@ -1,6 +1,6 @@
 use crate::{
     config::{Loaded, strarg},
-    git::git,
+    git::{checkout_git, git},
     layout::{self, Repo},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -32,21 +32,21 @@ impl Checkout {
     fn accessible(&self, common: &str) -> bool {
         !self.prunable
             && self.path.is_dir()
-            && git(&self.path, &["rev-parse", "--show-toplevel"])
+            && checkout_git(&self.path, &["rev-parse", "--show-toplevel"])
                 .is_ok_and(|top| Path::new(&top) == self.path)
             && git_common(&self.path).is_ok_and(|dir| dir == common)
     }
 }
 
 fn git_common(path: &Path) -> Result<String> {
-    git(
+    checkout_git(
         path,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
 }
 
 pub fn records(repo: &Path) -> Result<Vec<Checkout>> {
-    let list = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
+    let list = checkout_git(repo, &["worktree", "list", "--porcelain", "-z"])?;
     ensure!(list.ends_with("\0\0"), "Cannot inspect worktrees");
     list.trim_end_matches('\0')
         .split("\0\0")
@@ -84,8 +84,10 @@ pub fn records(repo: &Path) -> Result<Vec<Checkout>> {
 }
 
 fn context(ctx: &Loaded) -> Result<Repo> {
-    let trees = records(&env::current_dir()?)
+    let cwd = env::current_dir()?;
+    let to_root = git(&cwd, &["rev-parse", "--show-cdup"])
         .context("Run this command inside a configured repository's checkout")?;
+    let trees = records(&cwd.join(to_root))?;
     let main = &trees.first().context("No main checkout")?.path;
     let repos = layout::scan(ctx)?.repos;
     let known = |path: &Path| {

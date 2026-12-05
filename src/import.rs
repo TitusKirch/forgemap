@@ -1,6 +1,6 @@
 use crate::{
     config::{self, Config, Forge, flag, print_json, strarg},
-    git::{git, remote},
+    git::{checkout_git, remote},
     layout::{self, Repo},
 };
 use anyhow::{Context, Result, ensure};
@@ -53,8 +53,8 @@ fn local(r: &Repo, root: &Path) -> (Value, Option<layout::Slug>) {
     let mut remotes = vec![];
     let mut origin = None;
     let mut parsed = None;
-    if git(&r.path, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s == "true") {
-        for line in git(&r.path, &["config", "--get-regexp", r"^remote\..*\.url$"])
+    if checkout_git(&r.path, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s == "true") {
+        for line in checkout_git(&r.path, &["config", "--get-regexp", r"^remote\..*\.url$"])
             .unwrap_or_default()
             .lines()
         {
@@ -66,7 +66,7 @@ fn local(r: &Repo, root: &Path) -> (Value, Option<layout::Slug>) {
                 remotes.push(json!({"name":n,"url":url}));
             }
         }
-        origin = git(&r.path, &["remote", "get-url", "origin"]).ok();
+        origin = checkout_git(&r.path, &["remote", "get-url", "origin"]).ok();
         if let Some(url) = &origin {
             if remotes.len() > 1 {
                 findings.push(finding(
@@ -257,7 +257,7 @@ pub fn run(a: &ArgMatches) -> Result<()> {
     if flag(a, "fix") {
         let mut applied = vec![];
         for f in fixes.iter().filter(|f| f["action"] == "set-origin-url") {
-            git(
+            checkout_git(
                 Path::new(f["localPath"].as_str().unwrap()),
                 &["remote", "set-url", "origin", f["url"].as_str().unwrap()],
             )?;

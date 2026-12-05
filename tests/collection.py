@@ -78,6 +78,9 @@ class Collection(unittest.TestCase):
         self.git(main, "worktree", "add", "-qb", "agents/topic", str(external))
         self.assertEqual(self.cli("wt", "agents/topic", cwd=main).stdout.strip(), str(external))
         self.assertEqual(self.cli("wt", "main", cwd=external).stdout.strip(), str(main))
+        nested = external / "subdirectory"
+        nested.mkdir()
+        self.assertEqual(self.cli("wt", "main", cwd=nested).stdout.strip(), str(main))
         self.assertEqual(
             self.cli("path", "--cloned", "github:team/project@agents/topic").stdout.strip(),
             str(external),
@@ -328,6 +331,19 @@ class Collection(unittest.TestCase):
         (self.root / "forgemap.config.json").write_text("{}")
         self.assertIn("Multiple config files", self.cli("config", "show", code=1).stderr)
         self.assertIn("Multiple config files", self.cli("info").stderr)
+
+    def test_import_keeps_plain_directories_separate_from_enclosing_checkout(self):
+        enclosing = self.repo("enclosing", "https://github.com/team/enclosing.git")
+        collection = enclosing / "collection"
+        plain = collection / "server/team/plain"
+        plain.mkdir(parents=True)
+        report = json.loads(self.cli(
+            "import", collection, "--no-remote-check", "--no-write-config", "--format", "json"
+        ).stdout)
+        [row] = report["repos"]
+        self.assertIsNone(row["originUrl"])
+        self.assertEqual([finding["kind"] for finding in row["findings"]], ["not-a-git-repo"])
+        self.assertEqual(report["summary"]["fixable"], 0)
 
     def test_import_repairs_folder_and_augments_existing_config(self):
         collection = self.root / "collection"
@@ -930,8 +946,11 @@ git init -q "$4" && git -C "$4" remote add origin "$3"
                                             "--format", "json").stdout), [])
 
     def test_status_reports_inspection_errors_alongside_healthy_rows(self):
-        (self.root / "comGithub/team/broken/.git").mkdir(parents=True)
-        self.repo("comGithub/team/healthy")
+        enclosing = self.repo("enclosing")
+        (enclosing / ".git/info/exclude").write_text("*\n")
+        (self.root / "forgemap.config.json").write_text(json.dumps({"root": str(enclosing)}))
+        (enclosing / "comGithub/team/broken/.git").mkdir(parents=True)
+        self.repo("enclosing/comGithub/team/healthy")
         for flags in [(), ("--strict",)]:
             pretty = self.cli("status", *flags, code=1).stdout
             self.assertIn("broken", pretty)
@@ -941,6 +960,18 @@ git init -q "$4" && git -C "$4" remote add origin "$3"
             self.assertIsNone(rows[0]["status"])
             self.assertTrue(rows[0]["error"])
             self.assertIsNone(rows[1]["error"])
+        preview = self.cli("sync", "--dry-run", "--pull", code=1)
+        self.assertIn("Would pull team/healthy", preview.stdout)
+        self.assertNotIn("team/broken", preview.stdout)
+        self.assertIn("broken", preview.stderr)
+        self.cli("sync", "--query", "broken", code=1)
+        preview = self.cli("sync", "--dry-run", code=1)
+        self.assertIn("Would fetch team/healthy", preview.stdout)
+        self.assertNotIn("team/broken", preview.stdout)
+        rows = json.loads(self.cli("status", "--worktrees", "--strict", "--format", "json", code=1).stdout)
+        self.assertEqual([(r["repo"], r["status"] is None) for r in rows], [
+            ("broken", True), ("healthy", False),
+        ])
 
     def test_sync_preview_lists_selected_repos_without_fetching_or_pulling(self):
         self.repo("comGithub/team/clean")
@@ -966,6 +997,26 @@ exec /usr/bin/git "$@"
         narrowed = self.cli("sync", "--dry-run", "--query", "clean", *selection).stdout
         self.assertEqual(narrowed.strip(), "Would fetch team/clean")
         self.assertFalse((self.home / "network-commands").exists())
+
+    def test_sync_preview_distinguishes_matching_slugs_on_different_forges(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "forges": {
+                "hub": {"type": "github", "host": "github.com", "dir": "github"},
+                "lab": {"type": "gitlab", "host": "gitlab.com", "dir": "gitlab"},
+            },
+        }))
+        self.repo("github/team/shared")
+        dirty = self.repo("gitlab/team/shared")
+        self.repo("gitlab/team/unique")
+        (dirty / "untracked").touch()
+        pull = self.cli("sync", "--dry-run", "--pull").stdout.splitlines()
+        self.assertCountEqual(pull, [
+            "Would pull hub:team/shared",
+            "Would skip lab:team/shared (dirty)",
+            "Would pull team/unique",
+        ])
+        self.assertEqual(self.cli("sync", "--dry-run", "--forge", "hub").stdout,
+                         "Would fetch team/shared\n")
 
     def test_sync_reports_failed_fetch_and_fast_forwards_from_local_remote(self):
         seed = self.repo("upstream")
