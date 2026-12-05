@@ -1662,6 +1662,36 @@ fi""")
             self.assertFalse((ancestor / "service").exists())
             self.assertEqual(self.git(ancestor, "status", "--porcelain"), "")
 
+    def test_discovery_rejects_paths_hidden_from_the_layout_scan(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({
+            "defaultForge": "lab",
+            "forges": {"lab": {"type": "gitlab", "host": "lab.example", "dir": "managed"}},
+        }))
+        base = self.root / "managed"
+        physical = self.root / "storage/physical"
+        physical.mkdir(parents=True)
+        base.symlink_to(physical.parent, target_is_directory=True)
+        (base / "linked").symlink_to(physical, target_is_directory=True)
+        self.repo("storage/actual/repo")
+        (physical / "alias").symlink_to(base / "actual/repo", target_is_directory=True)
+        entries = [
+            {"path_with_namespace": slug, "archived": False}
+            for slug in ["linked/team/service", "physical/alias", "physical/ok"]
+        ]
+        self.tool("glab", f"""if [ "$1" = api ]; then
+  echo '{json.dumps(entries)}'
+else
+  echo "$3" >> cloned
+  git init -q "$4"
+fi""")
+        out = self.cli("clone", "--all", "--yes", code=1)
+        self.assertIn(str(base / "linked/team/service"), out.stderr)
+        self.assertIn(str(base / "physical/alias"), out.stderr)
+        self.assertEqual((self.root / "cloned").read_text().splitlines(), ["physical/ok"])
+        self.assertFalse((physical / "team").exists())
+        self.assertEqual(set(self.cli("list", "--format", "slug").stdout.splitlines()),
+                         {"actual/repo", "physical/ok"})
+
     def test_clone_discovery_continues_after_listing_and_clone_failures(self):
         (self.root / "forgemap.config.json").write_text(
             json.dumps(

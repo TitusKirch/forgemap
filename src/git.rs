@@ -302,7 +302,7 @@ pub fn clone_one(ctx: &Loaded, s: &str, protocol: Option<&str>, mode: CloneMode)
         "--https cannot be used with an SSH alias"
     );
     if mode == CloneMode::Discovery {
-        layout::check_clone_ancestors(ctx, &r)?;
+        layout::check_clone_destination(ctx, &r)?;
     }
     if r.path.exists() {
         ensure!(

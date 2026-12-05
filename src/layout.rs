@@ -209,24 +209,30 @@ fn walk(out: &mut Layout, alias: &str, base: &Path, target: Option<&Path>) {
     }
 }
 
-/// A checkout beneath another marker is invisible to the layout scanner.
-pub fn check_clone_ancestors(ctx: &Loaded, repo: &Repo) -> Result<()> {
+/// The scanner starts at the configured forge directory, skips symlink entries,
+/// and stops descending when it reaches a checkout.
+pub fn check_clone_destination(ctx: &Loaded, repo: &Repo) -> Result<()> {
     let base = ctx.root()?.join(&ctx.cfg.forges[&repo.forge].dir);
-    for parent in repo
-        .path
-        .ancestors()
-        .skip(1)
-        .take_while(|p| p.starts_with(&base))
-    {
-        match parent.join(".git").symlink_metadata() {
+    for path in repo.path.ancestors().take_while(|p| p.starts_with(&base)) {
+        if path != base && path.is_symlink() {
+            bail!(
+                "Cannot clone {}: the layout scanner skips symbolic link {}",
+                repo.path.display(),
+                path.display()
+            );
+        }
+        if path == repo.path {
+            continue;
+        }
+        match path.join(".git").symlink_metadata() {
             Ok(_) => bail!(
                 "Cannot clone {} inside existing checkout {}",
                 repo.path.display(),
-                parent.display()
+                path.display()
             ),
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => {
-                return Err(error).with_context(|| format!("Cannot inspect {}", parent.display()));
+                return Err(error).with_context(|| format!("Cannot inspect {}", path.display()));
             }
         }
     }
