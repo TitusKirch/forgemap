@@ -1,7 +1,7 @@
 use crate::{
     agents,
     config::{Loaded, flag, strarg},
-    git::{checkout_git, remote},
+    git::{checkout_command, checkout_git, remote},
     layout::{self, Repo},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -75,12 +75,7 @@ pub fn verify_checkout_root(path: &Path) -> Result<()> {
         "Expected a checkout directory: {}",
         path.display()
     );
-    let top = checkout_git(path, &["rev-parse", "--show-toplevel"])?;
-    ensure!(
-        same_file::is_same_file(Path::new(&top), path)?,
-        "Expected the root of a checkout: {}",
-        path.display()
-    );
+    checkout_command(path)?;
     Ok(())
 }
 

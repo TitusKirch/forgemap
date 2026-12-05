@@ -1785,6 +1785,22 @@ fi""",
         self.assertEqual(json.loads(self.cli("status", "--strict", "--query", "absent",
                                             "--format", "json").stdout), [])
 
+    def test_status_and_sync_use_the_selected_checkout_root(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({"root": "client:archive"}))
+        project = self.repo("client:archive/comGithub/team/project")
+        row, = json.loads(self.cli("status", "--strict", "--format", "json").stdout)
+        self.assertFalse(row["status"]["dirty"])
+        self.assertEqual(self.cli("sync", "--dry-run").stdout.strip(), "Would fetch team/project")
+
+        other = self.root / "other-checkout"
+        other.mkdir()
+        self.git(project, "config", "core.worktree", str(other))
+        row, = json.loads(self.cli("status", "--strict", "--format", "json", code=1).stdout)
+        self.assertIsNone(row["status"])
+        self.assertIn("checkout", row["error"])
+        preview = self.cli("sync", "--dry-run", code=1)
+        self.assertNotIn("Would fetch", preview.stdout)
+
     def test_status_and_sync_honor_git_checkout_ownership(self):
         project = self.repo("comGithub/team/project")
         # Ask Git to exercise its normal ownership check without needing root or chown.

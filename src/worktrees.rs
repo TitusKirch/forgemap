@@ -32,8 +32,6 @@ impl Checkout {
     fn accessible(&self, common: &str) -> bool {
         !self.prunable
             && self.path.is_dir()
-            && checkout_git(&self.path, &["rev-parse", "--show-toplevel"])
-                .is_ok_and(|top| Path::new(&top) == self.path)
             && git_common(&self.path).is_ok_and(|dir| dir == common)
     }
 }
