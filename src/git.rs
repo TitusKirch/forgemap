@@ -30,19 +30,27 @@ pub fn parallel<T: Sync, U: Send>(
     })
 }
 
-/// Bind operations on a selected checkout to its own Git directory or linked-worktree file.
-pub fn checkout_command(path: &Path) -> Command {
+/// Limit repository discovery to the selected checkout while retaining Git's ownership checks.
+pub fn checkout_command(path: &Path) -> Result<Command> {
+    let root = path
+        .canonicalize()
+        .with_context(|| format!("Cannot resolve checkout {}", path.display()))?;
+    let ceiling = root.parent().unwrap_or(&root);
+    let ceiling = std::env::join_paths([ceiling])
+        .with_context(|| format!("Cannot set Git discovery ceiling for {}", root.display()))?;
     let mut command = Command::new("git");
     command
-        .current_dir(path)
-        .env("GIT_DIR", ".git")
-        .env("GIT_WORK_TREE", ".")
-        .env_remove("GIT_COMMON_DIR");
-    command
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_DISCOVERY_ACROSS_FILESYSTEM")
+        .env("GIT_CEILING_DIRECTORIES", ceiling);
+    Ok(command)
 }
 
 pub fn checkout_git(path: &Path, args: &[&str]) -> Result<String> {
-    git_output(checkout_command(path), path, args)
+    git_output(checkout_command(path)?, path, args)
 }
 
 pub fn git(p: &Path, args: &[&str]) -> Result<String> {
@@ -53,12 +61,12 @@ pub fn git(p: &Path, args: &[&str]) -> Result<String> {
 
 fn git_output(mut command: Command, p: &Path, args: &[&str]) -> Result<String> {
     let out = command.env("GIT_OPTIONAL_LOCKS", "0").args(args).output()?;
-    ensure!(
-        out.status.success(),
-        "git {} failed in {}",
-        args[0],
-        p.display()
-    );
+    if !out.status.success() {
+        if out.stderr.starts_with(b"fatal: detected dubious ownership") {
+            bail!("Git refused {} because of dubious ownership", p.display());
+        }
+        bail!("git {} failed in {}", args[0], p.display());
+    }
     Ok(String::from_utf8(out.stdout)?
         .trim_end_matches(['\r', '\n'])
         .to_string())
@@ -437,7 +445,7 @@ fn sync_repo(repo: &Repo, slug: &str, pull: bool, dry_run: bool) -> Result<()> {
     }
 
     let result = network(
-        checkout_command(&repo.path)
+        checkout_command(&repo.path)?
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=5")
             .args(args),

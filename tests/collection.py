@@ -976,6 +976,22 @@ git init -q "$4" && git -C "$4" remote add origin "$3"
         self.assertEqual(json.loads(self.cli("status", "--strict", "--query", "absent",
                                             "--format", "json").stdout), [])
 
+    def test_status_and_sync_honor_git_checkout_ownership(self):
+        project = self.repo("comGithub/team/project")
+        # Ask Git to exercise its normal ownership check without needing root or chown.
+        self.env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "true"
+        row, = json.loads(self.cli("status", "--strict", "--format", "json", code=1).stdout)
+        self.assertIsNone(row["status"])
+        self.assertIn("ownership", row["error"])
+        refused = self.cli("sync", "--dry-run", code=1)
+        self.assertNotIn("Would fetch", refused.stdout)
+
+        self.git(self.home, "config", "--global", "--add", "safe.directory", str(project))
+        row, = json.loads(self.cli("status", "--strict", "--format", "json").stdout)
+        self.assertIsNone(row["error"])
+        self.assertFalse(row["status"]["dirty"])
+        self.assertIn("Would fetch team/project", self.cli("sync", "--dry-run").stdout)
+
     def test_status_reports_inspection_errors_alongside_healthy_rows(self):
         enclosing = self.repo("enclosing")
         (enclosing / ".git/info/exclude").write_text("*\n")
