@@ -35,6 +35,33 @@ class Retry(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected name or version"):
                 publish.npm_lookup("forgemap", "0.15.0")
 
+    def test_attestation_requires_the_canonical_release_workflow(self):
+        tag = "v0.15.0"
+        with tempfile.TemporaryDirectory() as work:
+            stage = Path(work)
+            archive = stage / "forgemap-x86_64-unknown-linux-musl.tar.gz"
+            archive.write_bytes(b"archive")
+            subject = {"name": archive.name, "digest": {"sha256": hashlib.sha256(b"archive").hexdigest()}}
+            verified = [{"verificationResult": {"statement": {"subject": [subject]}}}]
+            calls = []
+            def check_output(command, **kwargs):
+                calls.append([str(part) for part in command])
+                if command[:3] == ["gh", "release", "view"]:
+                    return json.dumps({"tagName": tag, "assets": [], "isDraft": True})
+                if command[:2] == ["git", "rev-parse"]:
+                    return "0123abcd\n"
+                return json.dumps(verified)
+            with patch.object(publish.subprocess, "check_output", side_effect=check_output), \
+                 patch.object(publish.subprocess, "run"):
+                publish.github(stage, tag)
+        attestation = next(call for call in calls if call[:3] == ["gh", "attestation", "verify"])
+        def option(name):
+            return attestation[attestation.index(name) + 1]
+        self.assertEqual(option("--repo"), "kirchDev/forgemap")
+        self.assertEqual(option("--signer-workflow"), "kirchDev/forgemap/.github/workflows/release.yml")
+        self.assertEqual(option("--source-digest"), "0123abcd")
+        self.assertIn("--deny-self-hosted-runners", attestation)
+
     def test_partial_run_compares_existing_bytes_and_publishes_shim_last(self):
         with tempfile.TemporaryDirectory() as work:
             stage = Path(work)

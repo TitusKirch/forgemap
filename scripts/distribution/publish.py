@@ -88,7 +88,7 @@ def crate_upload(name, path):
 
 
 def github(stage, tag):
-    repo = "TitusKirch/forgemap"
+    repo = "kirchDev/forgemap"
     release = json.loads(subprocess.check_output(
         ["gh", "release", "view", tag, "--repo", repo, "--json", "assets,isDraft,tagName"]))
     if release["tagName"] != tag:
