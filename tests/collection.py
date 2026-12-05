@@ -1280,6 +1280,22 @@ esac
         self.assertEqual(result.stdout, f"{repo}\n")
         self.assertIn("Already cloned", result.stderr)
 
+    def test_clone_enters_existing_gitlab_checkout_with_different_origin_casing(self):
+        (self.root / "forgemap.config.json").write_text(json.dumps({"forges": {
+            "lab": {"dir": "lab", "type": "gitlab", "host": "gitlab.example"},
+        }}))
+        repo = self.repo("lab/team/project", "https://gitlab.example/Team/Project.git")
+        self.assertEqual(self.cli("clone", "lab:team/project").stdout, f"{repo}\n")
+
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        wrapper = self.cli("shell-init", "bash", "--name", "fm").stdout
+        out = subprocess.run(
+            ["bash", "-c", wrapper + "\nfm clone lab:TEAM/PROJECT && pwd"],
+            env=self.env, cwd=self.root, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, f"{repo}\n")
+
     def test_clone_accepts_selected_forge_on_shared_host(self):
         (self.root / "forgemap.config.json").write_text(json.dumps({"forges": {
             "one": {"dir": "personal", "type": "github", "host": "forge.example"},
