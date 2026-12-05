@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use clap::ArgMatches;
 use std::{
-    env,
+    env, fs,
     io::IsTerminal,
     path::{Path, PathBuf},
 };
@@ -43,6 +43,30 @@ fn git_common(path: &Path) -> Result<String> {
         path,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
+}
+
+/// Check the directories an operation would move or remove, including ignored ones.
+/// A nested Git marker may belong to a repository outside the configured layout.
+pub fn ensure_no_nested_checkouts(root: &Path, allowed: &[PathBuf]) -> Result<()> {
+    let mut pending = vec![root.to_owned()];
+    while let Some(dir) = pending.pop() {
+        let entries = fs::read_dir(&dir)
+            .with_context(|| format!("Cannot inspect {} for nested checkouts", dir.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_name() == ".git" {
+                ensure!(
+                    dir == root || allowed.contains(&dir),
+                    "{} contains nested checkout {}",
+                    root.display(),
+                    dir.display()
+                );
+            } else if entry.file_type()?.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn records(repo: &Path) -> Result<Vec<Checkout>> {

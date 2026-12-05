@@ -146,6 +146,37 @@ class Collection(unittest.TestCase):
             self.assertEqual(note.read_text(), "keep this")
             self.assertEqual(self.git(outer, "branch", "--show-current"), "outer")
 
+    def test_worktree_remove_preserves_another_repos_checkout(self):
+        config = self.root / "forgemap.config.json"
+        config.write_text("{}")
+        self.env["FORGEMAP_CONFIG"] = str(config)
+        main = self.repo("comGithub/team/project", "git@github.com:team/project.git")
+        other = self.repo("comGithub/team/other", "git@github.com:team/other.git")
+        self.tool("gh", "echo team/project")
+        outer = self.root / "outer"
+        self.git(main, "worktree", "add", "-qb", "outer", outer)
+        (main / ".git/info/exclude").write_text("ignored/\n")
+        nested = outer / "ignored" / "child"
+        self.git(other, "worktree", "add", "-qb", "child", nested)
+        self.git(other, "worktree", "lock", nested)
+        note = nested / "note"
+        note.write_text("keep this")
+        self.assertEqual(self.git(outer, "status", "--porcelain"), "")
+
+        for mode in ("--dry-run", "--yes"):
+            result = self.cli("wt", "remove", "outer", "--include-dirty", mode, cwd=main, code=1)
+            self.assertIn(str(nested), result.stderr)
+            self.assertEqual(note.read_text(), "keep this")
+            self.assertIn(f"worktree {nested}", self.git(other, "worktree", "list", "--porcelain"))
+
+        external = self.root / "external"
+        self.git(other, "worktree", "unlock", nested)
+        self.git(other, "worktree", "move", nested, external)
+        nested.symlink_to(external, target_is_directory=True)
+        self.cli("wt", "remove", "outer", "--yes", cwd=main)
+        self.assertFalse(outer.exists())
+        self.assertEqual((external / "note").read_text(), "keep this")
+
     def test_worktree_config_tracking_and_stale_checkouts(self):
         main = self.repo("forge/group/sub/project", "ssh://example.invalid/group/sub/project")
         dest = self.root / "namespace checkouts"

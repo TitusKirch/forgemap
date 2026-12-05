@@ -291,6 +291,7 @@ pub fn remove_checkout(
                 nested.path.display()
             );
         }
+        crate::worktrees::ensure_no_nested_checkouts(&record.path, &[])?;
         let common = git(
             &repo.path,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
