@@ -19,6 +19,7 @@ license = "MIT"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 dialoguer = "0.12"
 indexmap = { version = "2", features = ["serde"] }
 flate2 = "1"

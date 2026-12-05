@@ -1,5 +1,6 @@
 mod agents;
 mod cli;
+mod completion;
 mod create;
 use forgemap::config;
 mod delete;
@@ -96,6 +97,9 @@ fn run() -> Result<()> {
     }
 }
 fn main() {
+    clap_complete::CompleteEnv::with_factory(completion::command)
+        .var(shell::COMPLETE_ENV)
+        .complete();
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|a| a == update_check::WORKER) {
         if let Some(ticket) = args.next().and_then(|s| s.into_string().ok()) {

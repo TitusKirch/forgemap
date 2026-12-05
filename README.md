@@ -243,10 +243,11 @@ forgemap shell-init --install        # cd wrapper + completion → your rc file 
 forgemap completion --install        # completion only, if you don't want the cd wrapper
 forgemap shell-init                  # print the wrapper (manual: eval "$(…)")
 forgemap shell-init fish | source    # fish: source the wrapper directly
-forgemap completion bash             # print the completion script for bash/zsh/fish
+forgemap completion bash             # print completion for bash, zsh, fish or PowerShell
+forgemap shell-init powershell --install --name fm  # install the fm wrapper into $PROFILE
 ```
 
-`--install` appends a marker-guarded block to the right rc file (`~/.zshrc`, `~/.bashrc`, or `~/.config/fish/config.fish`) — re-source it once and you're done. Tab-completion suggests every subcommand, and slugs for the commands that take one (`cd`, `clone`, `open`, …).
+`--install` appends a marker-guarded block to the right rc file (`~/.zshrc`, `~/.bashrc`, or `~/.config/fish/config.fish`) — re-source it once and you're done. PowerShell installs into its current-user console profile. Completion follows the CLI command tree, including nested commands and flags, and suggests forge keys, local repository slugs, namespaces, supported option values and paths. A wrapper created with `--name` gets the same completion.
 
 ### Inspect and edit the config
 

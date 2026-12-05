@@ -132,9 +132,10 @@ pub struct Loaded {
     pub source: &'static str,
 }
 pub fn home() -> Result<PathBuf> {
-    env::var_os("HOME")
-        .map(PathBuf::from)
-        .context("HOME is unset")
+    let home = env::var_os("HOME");
+    #[cfg(windows)]
+    let home = home.or_else(|| env::var_os("USERPROFILE"));
+    home.map(PathBuf::from).context("HOME is unset")
 }
 pub fn discover(dir: &Path) -> Result<Option<PathBuf>> {
     let mut found = vec![];
@@ -174,8 +175,18 @@ impl Loaded {
     }
 
     pub fn load_from(a: &ArgMatches, start: &Path) -> Result<Self> {
+        Self::load_path_from(
+            a.try_get_one::<PathBuf>("config")
+                .ok()
+                .flatten()
+                .map(PathBuf::as_path),
+            start,
+        )
+    }
+
+    pub fn load_path_from(explicit: Option<&Path>, start: &Path) -> Result<Self> {
         let cwd = env::current_dir()?;
-        let (file, source) = if let Some(p) = a.try_get_one::<PathBuf>("config").ok().flatten() {
+        let (file, source) = if let Some(p) = explicit {
             (Some(cwd.join(p)), "flag")
         } else if let Some(p) = env::var_os("FORGEMAP_CONFIG") {
             (Some(cwd.join(p)), "env")

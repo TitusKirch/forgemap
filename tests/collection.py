@@ -414,6 +414,79 @@ class Collection(unittest.TestCase):
         self.cli("profile", "apply", "--yes")
         self.assertEqual(self.git(repo, "config", "user.name"), "Two")
 
+    def test_named_wrapper_completes_nested_commands_and_flags(self):
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        script = """
+            eval "$(forgemap shell-init bash --name fm)"
+            handler=$(complete -p fm) || exit 1
+            handler=${handler##* -F }; handler=${handler%% *}
+            COMP_WORDS=(fm config migrate --fo)
+            COMP_CWORD=3 COMP_TYPE=9
+            "$handler" fm --fo migrate
+            printf '%s\n' "${COMPREPLY[@]}"
+        """
+        out = subprocess.run(["bash", "-ec", script], cwd=self.root, env=self.env,
+                             capture_output=True, text=True, check=True)
+        self.assertIn("--format", out.stdout.splitlines())
+
+    def test_completion_values_follow_command_and_config(self):
+        cfg = self.root / "other.json"
+        cfg.write_text(json.dumps({"forges": {"lab": {"type": "gitlab", "dir": "lab", "host": "git.example"}}}))
+        (self.root / "lab/group/sub/project/.git").mkdir(parents=True)
+        def candidates(*words):
+            env = dict(self.env, FORGEMAP_COMPLETE="fish")
+            out = subprocess.run([os.environ["FORGEMAP_FIXTURE_BINARY"], "--", "fm", *words],
+                                 cwd=self.root, env=env, capture_output=True, text=True, check=True)
+            return [line.split("\t")[0] for line in out.stdout.splitlines()]
+        self.assertIn("lab", candidates("forge", "edit", "--config", str(cfg), "l"))
+        self.assertIn("lab", candidates("status", "--config=" + str(cfg), "--forge", "l"))
+        self.assertIn("group/sub/project", candidates("path", "--config", str(cfg), "group"))
+        self.assertIn("group/sub", candidates("clone", "--config", str(cfg), "--namespace", "group/"))
+        self.assertIn("group", candidates("clone", "--config", str(cfg), "--namespace", "gr"))
+        self.assertNotIn("__refresh-update-check", candidates(""))
+        self.assertIn("gitlab", candidates("forge", "add", "new", "--type", "gitl"))
+        self.assertIn("slug", candidates("ls", "--format", "sl"))
+        self.assertIn("other.json", candidates("status", "--config", "othe"))
+        self.assertEqual(candidates("status", "--config", "missing.json", "--forge", ""), [])
+
+    def test_fish_named_wrapper_completes_nested_commands(self):
+        fish = shutil.which("fish")
+        if not fish:
+            self.skipTest("fish unavailable")
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        script = "forgemap shell-init fish --name fm | source; complete -C 'fm config migrate --fo'"
+        out = subprocess.run([fish, "--no-config", "-c", script], cwd=self.root, env=self.env,
+                             capture_output=True, text=True, check=True)
+        self.assertIn("--format", [line.split("\t")[0] for line in out.stdout.splitlines()])
+
+    def test_powershell_wrapper_completion_and_profile_install(self):
+        wrapper = self.cli("shell-init", "powershell", "--name", "fm").stdout
+        pwsh = shutil.which("pwsh")
+        if not pwsh:
+            self.skipTest("pwsh unavailable for interactive shell assertions")
+        (self.tools / "pwsh").symlink_to(pwsh)
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        (self.root / "forgemap.config.json").write_text("{}")
+        repo = self.repo("comGithub/team/tool")
+        script = self.root / "check.ps1"
+        script.write_text(wrapper + """
+$ErrorActionPreference = 'Stop'
+foreach ($line in 'fm config migrate --fo','fm list --format sl','fm cd team/t') {
+  (TabExpansion2 $line $line.Length).CompletionMatches.CompletionText
+}
+fm cd team/tool
+(Get-Location).Path
+Set-Location $env:HOME
+Remove-Item Env:SHELL -ErrorAction SilentlyContinue
+& (Get-Command forgemap -CommandType Application) shell-init --name fm --install
+Get-Content -LiteralPath $PROFILE
+""")
+        out = subprocess.run([pwsh, "-NoProfile", "-File", str(script)], cwd=self.root, env=self.env,
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        for value in ["--format", "slug", "team/tool", str(repo), "shell-init powershell --name fm"]:
+            self.assertIn(value, out.stdout)
+
     def test_shell_install_replaces_legacy_block_and_keeps_user_lines(self):
         for shell, rc in [
             ("bash", ".bashrc"),
