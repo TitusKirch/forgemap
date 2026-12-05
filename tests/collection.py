@@ -429,6 +429,33 @@ class Collection(unittest.TestCase):
                              capture_output=True, text=True, check=True)
         self.assertIn("--format", out.stdout.splitlines())
 
+    @unittest.skipUnless(os.name == "posix", "interactive Bash requires a terminal")
+    def test_bash_tab_completes_across_readline_word_breaks(self):
+        import pty
+
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        (self.root / "forgemap.config.json").write_text("{}")
+        (self.root / "comGithub/team/tool/.git").mkdir(parents=True)
+        rc = self.home / "completion.bash"
+        rc.write_text("""eval "$(forgemap shell-init bash --name fm)"
+fm() { printf '%s\\n' "$*" >> completed; }
+""")
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen(["bash", "--noprofile", "--rcfile", str(rc), "-i"],
+                                  stdin=slave, stdout=slave, stderr=slave, cwd=self.root,
+                                  env=dict(self.env, TERM="dumb")) as bash:
+                os.write(master, b"fm status --format=j\t\nfm path github:team/t\t\nexit\n")
+                try:
+                    bash.wait(timeout=12)
+                finally:
+                    bash.kill()
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual((self.root / "completed").read_text().splitlines(),
+                         ["status --format=json", "path github:team/tool"])
+
     def test_completion_values_follow_command_and_config(self):
         cfg = self.root / "other.json"
         cfg.write_text(json.dumps({"forges": {"lab": {"type": "gitlab", "dir": "lab", "host": "git.example"}}}))
@@ -486,6 +513,44 @@ Get-Content -LiteralPath $PROFILE
         self.assertEqual(out.returncode, 0, out.stderr)
         for value in ["--format", "slug", "team/tool", str(repo), "shell-init powershell --name fm"]:
             self.assertIn(value, out.stdout)
+
+    def test_install_uses_the_selected_powershell_edition(self):
+        pwsh = shutil.which("pwsh")
+        if not pwsh:
+            self.skipTest("pwsh unavailable")
+        (self.tools / "forgemap").symlink_to(os.environ["FORGEMAP_FIXTURE_BINARY"])
+        (self.tools / "pwsh").symlink_to(pwsh)
+        self.tool("powershell", 'export HOME="$HOME/desktop"; exec "$TEST_PWSH" "$@"')
+        self.env.update(SHELL=str(self.tools / "powershell"), TEST_PWSH=pwsh)
+        self.cli("shell-init", "--install", "--name", "fm")
+        self.cli("completion", "powershell", "--install")
+        for edition, expected in [("powershell", "fm"), ("pwsh", "")]:
+            saved = subprocess.run([edition, "-NoLogo", "-NonInteractive", "-Command",
+                                    "(Get-Command fm -ErrorAction SilentlyContinue).Name"],
+                                   cwd=self.root, env=self.env, capture_output=True, text=True)
+            self.assertEqual(saved.stdout.strip(), expected, saved.stderr)
+
+    def test_install_preserves_unicode_powershell_profiles(self):
+        profile = self.home / "Microsoft.PowerShell_profile.ps1"
+        self.tool("pwsh", 'printf %s "$TEST_PROFILE"')
+        self.env.update(SHELL="pwsh", TEST_PROFILE=str(profile))
+        for encoding, bom in [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff"),
+                              ("utf-8", b"\xef\xbb\xbf"), ("utf-8", b"")]:
+            with self.subTest(encoding=encoding, bom=bom):
+                settings = "# personal Grüße 🌍  \r\n"
+                original = bom + settings.encode(encoding)
+                profile.write_bytes(original)
+                for action in ["completion", "shell-init"]:
+                    self.cli(action, "--install")
+                    first = profile.read_bytes()
+                    self.assertTrue(first.startswith(original))
+                    decoded = first[len(bom):].decode(encoding)
+                    self.assertIn(f"forgemap {action} powershell", decoded)
+                    self.assertNotIn("\n", decoded.replace("\r\n", ""))
+                    self.cli(action, "--install")
+                    self.assertEqual(profile.read_bytes(), first)
+                self.cli("completion", "--install")
+                self.assertEqual(profile.read_bytes(), first)
 
     def test_shell_install_replaces_legacy_block_and_keeps_user_lines(self):
         for shell, rc in [
